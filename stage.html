@@ -12,12 +12,15 @@
     #bar button { font: 600 13px system-ui, sans-serif; color: #fff; background: #000a; border: 1px solid #fff3; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
     #bar button:hover { background: #000d; }
     #status { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); font: 14px system-ui, sans-serif; color: #fffb; background: #000a; padding: 6px 14px; border-radius: 999px; z-index: 1000; }
-    #status[hidden] { display: none; }
+    #status[hidden], #back[hidden] { display: none; }
+    #back { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font: 14px system-ui, sans-serif; color: #fff; background: #000c; border: 1px solid #fff3; padding: 8px 16px; border-radius: 999px; z-index: 1000; cursor: pointer; }
+    #back b { color: #ffd27a; }
 </style>
 </head>
 <body>
 <div id="stage"></div>
-<div id="bar"><button id="fs" title="Fullscreen (F or double-click)">Fullscreen</button></div>
+<div id="bar"><button id="fs" title="Fullscreen (F or double-click). F11 gives a fullscreen that stays put.">Fullscreen</button></div>
+<button id="back" hidden>Fullscreen ended. <b>Click to go back</b> · tip: press F11 for fullscreen that stays</button>
 <div id="status">Waiting for SillyTavern… keep its tab open.</div>
 <script type="module" src="stage.js"></script>
 </body>

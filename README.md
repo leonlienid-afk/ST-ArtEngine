@@ -41,6 +41,16 @@ In SillyTavern, open **Extensions → Install extension** and paste:
 https://github.com/leonlienid-afk/ST-ArtEngine
 ```
 
-## Planned
+## The AI picks the scene
 
-The AI picks the outfit and the background location from what's available, with stickiness, so the scene only changes when the story clearly moves.
+No prompt editing needed: Art Engine adds its own short instruction listing the backgrounds and the outfits of the characters on stage. It only does this when there's something to choose: at least two backgrounds, or a character with at least two outfits that have images. Turn it off, or switch how it works, under **Extensions → Art Engine**. **Show what the AI is told** shows the exact instruction.
+
+- **Tag at the end of each reply (default):** the AI ends its reply with a line like `[scene: Beach | Fleur: Swimsuit]`. Art Engine reads it and removes it from the message, so it isn't shown or sent back to the AI. It costs no extra requests. While a reply streams, the line may show briefly.
+- **Separate AI call after each reply:** one extra short request after each reply asks only for the scene. Your replies stay untouched, at the cost of a request and a moment's delay.
+
+The scene is sticky:
+- Names that don't match anything are ignored. Close misspellings and first names are matched.
+- Repeating the same outfit keeps the image already shown.
+- Each pick is saved with its message and swipe, so swiping, deleting messages or reopening a chat brings back the matching scene.
+
+To stop the AI changing something, pin it: use the pin button next to the background on the stage, or next to a character's outfit in their adjust panel.

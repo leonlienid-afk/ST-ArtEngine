@@ -9,8 +9,9 @@ const MODULE = 'art_engine';
 const BG_FOLDER = 'ArtEngine_Backgrounds';
 const DEFAULTS = {
     v: 2, autoOpen: true, followChat: true, calOnImport: true,
+    ai: { on: true, mode: 'tag', depth: 1 },
     chars: {}, bgs: [],
-    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {} },
+    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {} },
     layout: null, view: 'stage', gid: null,
 };
 const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' };
@@ -64,6 +65,7 @@ function loadSettings() {
     const old = all[MODULE] || {};
     S = all[MODULE] = Object.assign(structuredClone(DEFAULTS), old);
     S.scene = Object.assign(structuredClone(DEFAULTS.scene), old.scene || {});
+    S.ai = Object.assign(structuredClone(DEFAULTS.ai), old.ai || {});
     if ((old.v || 1) < 2) {
         // v1 had location/outfit/mood tags and category tabs. Only outfits are kept.
         for (const c of Object.values(S.chars)) {
@@ -291,6 +293,7 @@ function stageView() {
     <div class="ae-drawer" hidden></div>
     <div class="ae-foot ae-stagebar">
         <label class="ae-field" title="Background"><i class="fa-solid fa-mountain-sun"></i><select class="text_pole" data-a="setbg" aria-label="Background"><option value="">No background</option>${S.bgs.map(b => `<option value="${esc(b.id)}"${b.id === S.scene.bg ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+        ${S.ai.on ? `<button class="ae-ib${S.scene.lockBg ? ' on' : ''}" data-a="lockbg" title="${S.scene.lockBg ? 'Background pinned: the AI won\'t change it. Click to let it.' : 'The AI may change the background. Click to pin it.'}"><i class="fa-solid fa-thumbtack${S.scene.lockBg ? '' : '-slash'}"></i></button>` : ''}
         <span class="ae-cast">${cast.map(id => `<span class="ae-castchip${P.ssel === id ? ' on' : ''}" data-a="pick" data-id="${esc(id)}" title="Select ${esc(S.chars[id].name)}">${esc(S.chars[id].name)}<button class="ae-x" data-a="uncast" data-id="${esc(id)}" title="Take ${esc(S.chars[id].name)} off the stage" aria-label="Take ${esc(S.chars[id].name)} off the stage"><i class="fa-solid fa-xmark"></i></button></span>`).join('')}
         ${off.length ? `<select class="text_pole ae-addcast" data-a="addcast" aria-label="Put a character on the stage"><option value="">+ Character</option>${off.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}</span>
         <span class="ae-sp"></span>
@@ -304,7 +307,7 @@ function updateDrawer(force) {
     const it = P.stage.items.find(i => i.key === P.ssel), c = S.chars[P.ssel];
     if (!it || !c) { d.hidden = true; d.innerHTML = ''; d.dataset.sig = ''; return; }
     const img = currentImg(c);
-    const sig = [c.id, img.id, img.outfit, img.cal?.ok, c.outfits.length, c.imgs.length, S.scene.flip[c.id]].join('|');
+    const sig = [c.id, img.id, img.outfit, img.cal?.ok, c.outfits.length, c.imgs.length, S.scene.flip[c.id], S.scene.lockOutfit[c.id], S.ai.on].join('|');
     if (!force && d.dataset.sig === sig) {
         d.querySelectorAll('input[data-look]').forEach(inp => {
             if (inp === document.activeElement) return;
@@ -322,6 +325,7 @@ function updateDrawer(force) {
     d.innerHTML = `<div class="ae-drow">
         <b>${esc(c.name)}</b>
         ${outfits.length ? `<select class="text_pole" data-a="outfit" aria-label="Outfit">${outfits.map(o => `<option value="${esc(o.id)}"${o.id === img.outfit ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}${unsorted ? `<option value=""${!outfits.some(o => o.id === img.outfit) ? ' selected' : ''}>Unsorted</option>` : ''}</select>` : ''}
+        ${S.ai.on && outfits.length ? `<button class="ae-ib${S.scene.lockOutfit[c.id] ? ' on' : ''}" data-a="lockoutfit" title="${S.scene.lockOutfit[c.id] ? 'Outfit pinned: the AI won\'t change it. Click to let it.' : 'The AI may change this outfit. Click to pin it.'}"><i class="fa-solid fa-thumbtack${S.scene.lockOutfit[c.id] ? '' : '-slash'}"></i></button>` : ''}
         ${inOutfit.length > 1 ? `<button class="ae-ib" data-a="imgprev" title="Previous image in this outfit"><i class="fa-solid fa-chevron-left"></i></button><span class="ae-mute">${inOutfit.indexOf(img) + 1}/${inOutfit.length}</span><button class="ae-ib" data-a="imgnext" title="Next image in this outfit"><i class="fa-solid fa-chevron-right"></i></button>` : ''}
         <span class="ae-sp"></span>
         <button class="ae-ib" data-a="calsel" title="Calibrate this image (head, eyes, feet, facing)"><i class="fa-solid fa-ruler-vertical"></i></button>
@@ -658,6 +662,8 @@ function onClick(e) {
         case 'resetsel': if (sel) { delete S.scene.pos[sel.id]; delete S.scene.flip[sel.id]; currentImg(sel).look = {}; save(); pushScene(); } break;
         case 'flip': if (sel) { const it = P.stage.items.find(i => i.key === sel.id); S.scene.flip[sel.id] = !it?.flipped; save(); pushScene(); } break;
         case 'calsel': if (sel) queueCal([[sel.id, currentImg(sel).id]]); break;
+        case 'lockbg': S.scene.lockBg = !S.scene.lockBg; save(); render(); break;
+        case 'lockoutfit': if (sel) { S.scene.lockOutfit[sel.id] = !S.scene.lockOutfit[sel.id]; if (!S.scene.lockOutfit[sel.id]) delete S.scene.lockOutfit[sel.id]; save(); updateDrawer(true); } break;
         case 'imgprev': if (sel) cycleImg(sel, -1); break;
         case 'imgnext': if (sel) cycleImg(sel, 1); break;
         case 'desel': P.stage.opt.onSelect(null); break;
@@ -971,6 +977,159 @@ function lightbox(imgs, start, onClose) {
     box.focus();
 }
 
+/* ---------- the AI picks the scene ----------
+   'tag' mode (default): an instruction goes into every reply's prompt, and the AI ends its reply with
+       [scene: Beach | Fleur: Swimsuit]. Art Engine reads that line, removes it from the message, and applies it.
+   'call' mode: after each reply, one separate short request asks only for that line.
+   Either way the pick is stored on the message (per swipe), so swiping or reopening the chat brings that scene back.
+   Stickiness: names that don't match anything are ignored, and the same outfit keeps the image already shown. */
+
+const PROMPT_KEY = 'art_engine_scene';
+const TAG_RE = /\[\s*scene\s*:([^\]\n]*)\]/gi;
+
+/** What the AI may choose from: unlocked backgrounds, and outfits (with images) of unlocked characters on stage. */
+function aiOptions() {
+    const curBg = S.bgs.find(b => b.id === S.scene.bg);
+    const bgs = S.scene.lockBg || !S.bgs.length || (S.bgs.length === 1 && curBg) ? [] : S.bgs;
+    const chars = S.scene.cast.map(id => S.chars[id]).filter(c => c && !S.scene.lockOutfit[c.id])
+        .map(c => ({ c, outfits: c.outfits.filter(o => c.imgs.some(i => i.outfit === o.id)) }))
+        .filter(x => x.outfits.length > 1);
+    return { bgs, chars, curBg };
+}
+function aiInstruction(forCall) {
+    const { bgs, chars, curBg } = aiOptions();
+    if (!bgs.length && !chars.length) return '';
+    const lines = ['[Scene art: an image of the scene is shown next to the chat.]'];
+    if (bgs.length) lines.push(`Available backgrounds (locations): ${bgs.map(b => b.name).join(', ')}.`);
+    for (const { c, outfits } of chars) lines.push(`${c.name}'s outfits: ${outfits.map(o => o.name).join(', ')}.`);
+    const cur = [
+        bgs.length && curBg ? `background ${curBg.name}` : '',
+        ...chars.map(({ c }) => { const o = c.outfits.find(x => x.id === currentImg(c)?.outfit); return o ? `${c.name}: ${o.name}` : ''; }),
+    ].filter(Boolean);
+    if (cur.length) lines.push(`Currently shown: ${cur.join('; ')}.`);
+    const fmt = `[scene: ${[bgs.length ? '<background>' : '', ...chars.map(({ c }) => `${c.name}: <outfit>`)].filter(Boolean).join(' | ')}]`;
+    lines.push(forCall
+        ? `Based on the story so far, especially the latest message, reply with only this one line and nothing else:\n${fmt}`
+        : `At the very end of your reply, on a line of its own, add:\n${fmt}\nThat line is hidden from the reader. Never mention it or the scene art otherwise.`);
+    lines.push('Use only the names listed above. Keep the current choices unless the story has clearly moved to another place or a character has clearly changed clothes.');
+    return lines.join('\n');
+}
+function setInjection(on) {
+    const text = on && S.ai.on && S.ai.mode === 'tag' ? aiInstruction(false) : '';
+    ctx().setExtensionPrompt(PROMPT_KEY, text, 1 /* in chat */, S.ai.depth ?? 1, false, 0 /* system */);
+}
+
+const norm = s => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function lev(a, b) {
+    const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        let prev = d[0]; d[0] = i;
+        for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+    }
+    return d[b.length];
+}
+/** Exact name, then a clear prefix ("Fleur" for "Fleur Delacour"), then a near-miss typo. Otherwise nothing. */
+function bestMatch(name, list, key) {
+    const n = norm(name); if (!n) return null;
+    let hit = list.find(x => norm(key(x)) === n);
+    if (!hit) {
+        const pre = list.filter(x => { const k = norm(key(x)); return Math.min(k.length, n.length) >= 3 && (k.startsWith(n) || n.startsWith(k)); });
+        if (pre.length === 1) hit = pre[0];
+    }
+    if (!hit) {
+        let best = null, bd = Infinity;
+        for (const x of list) { const v = lev(norm(key(x)), n); if (v < bd) { bd = v; best = x; } }
+        if (best && bd <= Math.max(1, Math.floor(n.length / 4))) hit = best;
+    }
+    return hit || null;
+}
+function parseTag(text) {
+    let m, last = null;
+    TAG_RE.lastIndex = 0;
+    while ((m = TAG_RE.exec(String(text ?? '')))) last = m[1];
+    if (last == null) return null;
+    const pick = { bg: null, outfits: {} };
+    const cast = S.scene.cast.map(id => S.chars[id]).filter(Boolean);
+    for (const part of last.split(/[|;]/)) {
+        const p = part.trim(); if (!p) continue;
+        const i = p.indexOf(':');
+        const who = i < 0 ? '' : p.slice(0, i).trim(), what = i < 0 ? p : p.slice(i + 1).trim();
+        if (!who || /^(background|location|place|bg|scene)$/i.test(who)) { const b = bestMatch(what, S.bgs, x => x.name); if (b) pick.bg = b.id; continue; }
+        const c = bestMatch(who, cast, x => x.name);
+        const o = c && bestMatch(what, c.outfits, x => x.name);
+        if (o) pick.outfits[c.id] = o.id;
+    }
+    return pick.bg || Object.keys(pick.outfits).length ? pick : null;
+}
+function applyPick(pick) {
+    let changed = false;
+    if (pick.bg && !S.scene.lockBg && pick.bg !== S.scene.bg && S.bgs.some(b => b.id === pick.bg)) { S.scene.bg = pick.bg; S.scene.pos = {}; changed = true; }
+    for (const [cid, oid] of Object.entries(pick.outfits || {})) {
+        const c = S.chars[cid];
+        if (!c || !S.scene.cast.includes(cid) || S.scene.lockOutfit[cid] || currentImg(c)?.outfit === oid) continue;
+        const img = c.imgs.find(i => i.outfit === oid && i.kind !== 'full') || c.imgs.find(i => i.outfit === oid);
+        if (img) { c.cur = img.id; changed = true; }
+    }
+    if (changed) { save(); if (P) render(); pushScene(); }
+    return changed;
+}
+function storePick(msg, pick) {
+    const rec = { bg: pick.bg, outfits: pick.outfits };
+    msg.extra ||= {}; msg.extra.art_engine = rec;
+    const si = msg.swipe_info?.[msg.swipe_id];
+    if (si && typeof si === 'object') { si.extra ||= {}; si.extra.art_engine = structuredClone(rec); }
+}
+/** The newest pick for each thing in the chat (a reply may only name some of them). */
+function restoreFromChat() {
+    if (!S.ai.on) return;
+    const chat = ctx().chat || [], pick = { bg: null, outfits: {} };
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const r = chat[i]?.extra?.art_engine; if (!r) continue;
+        if (!pick.bg && r.bg) pick.bg = r.bg;
+        for (const [k, v] of Object.entries(r.outfits || {})) if (!(k in pick.outfits)) pick.outfits[k] = v;
+    }
+    applyPick(pick);
+}
+
+let pendingCall = null, calling = false;
+async function onMessageReceived(mesId, type) {
+    const c = ctx(), msg = c.chat?.[mesId];
+    if (!msg || msg.is_user || msg.is_system || type === 'quiet') return;
+    // the tag is always taken out of the message, whatever the mode
+    const pick = parseTag(msg.mes);
+    TAG_RE.lastIndex = 0;
+    const hadTag = TAG_RE.test(msg.mes);
+    if (hadTag) {
+        msg.mes = msg.mes.replace(TAG_RE, '').replace(/\s+$/, '');
+        if (Array.isArray(msg.swipes) && typeof msg.swipe_id === 'number') msg.swipes[msg.swipe_id] = msg.mes;
+    }
+    if (S.ai.on && S.ai.mode === 'tag' && pick) { storePick(msg, pick); applyPick(pick); }
+    else if (S.ai.on && S.ai.mode === 'call') pendingCall = msg;
+    if (hadTag || pick) c.saveChat?.();
+    // A new reply isn't drawn yet (it's drawn right after this event, already without the tag);
+    // a streamed reply or a swipe is, so redraw that one.
+    if (hadTag && document.querySelector(`#chat .mes[mesid="${mesId}"]`)) {
+        try { c.updateMessageBlock(mesId, msg); } catch (e) { console.warn('[Art Engine] could not redraw the message', e); }
+    }
+}
+function onGenerationEnded() {
+    if (!pendingCall || calling) return;
+    const msg = pendingCall; pendingCall = null;
+    setTimeout(() => runSceneCall(msg), 250);
+}
+async function runSceneCall(msg) {
+    const instr = aiInstruction(true);
+    if (!instr || !S.ai.on || S.ai.mode !== 'call') return;
+    calling = true;
+    try {
+        const out = String(await ctx().generateQuietPrompt({ quietPrompt: instr, skipWIAN: true, responseLength: 80, removeReasoning: true }) ?? '');
+        const pick = parseTag(out) || parseTag(`[scene: ${out.replace(/^[^:]*scene\s*:/i, '').replace(/[[\]]/g, '')}]`);
+        if (pick && ctx().chat.includes(msg)) { storePick(msg, pick); ctx().saveChat?.(); applyPick(pick); }
+    } catch (e) {
+        console.warn('[Art Engine] scene call failed', e);
+    } finally { calling = false; }
+}
+
 /* ---------- following the chat ---------- */
 
 function chatAvatars() {
@@ -1002,6 +1161,16 @@ function addUi() {
             <label class="checkbox_label"><input type="checkbox" id="ae_autoopen"> Open the Art Engine window when that happens (unless the stage is popped out)</label>
             <label class="checkbox_label"><input type="checkbox" id="ae_calimp"> Calibrate transparent images when they're added</label>
             <label>Background blur: <span id="ae_blurv"></span><input type="range" id="ae_blur" min="0" max="12" step="1"></label>
+            <hr>
+            <label class="checkbox_label"><input type="checkbox" id="ae_ai"> Let the AI pick the background and outfits</label>
+            <label for="ae_aimode">How the AI picks</label>
+            <select id="ae_aimode" class="text_pole">
+                <option value="tag">Tag at the end of each reply (default)</option>
+                <option value="call">Separate AI call after each reply</option>
+            </select>
+            <small id="ae_aihint"></small>
+            <div class="flex-container"><div class="menu_button" id="ae_aishow"><i class="fa-solid fa-eye"></i> Show what the AI is told</div></div>
+            <small>Pin the background or an outfit on the stage (the pin buttons) to stop the AI changing it.</small>
             <div class="flex-container">
                 <div class="menu_button" id="ae_open"><i class="fa-solid fa-palette"></i> Open Art Engine</div>
                 <div class="menu_button" id="ae_pop"><i class="fa-solid fa-up-right-from-square"></i> Pop out the stage</div>
@@ -1015,6 +1184,21 @@ function addUi() {
     const blur = () => $('#ae_blurv').text(`${S.scene.blur}px`);
     $('#ae_blur').val(S.scene.blur).on('input', e => { S.scene.blur = +e.target.value; blur(); save(); pushScene(); });
     blur();
+    const aiHint = () => {
+        $('#ae_aihint').text(S.ai.mode === 'tag'
+            ? 'The AI ends each reply with a short [scene: …] line. Art Engine reads it and removes it, so you never see it. No extra requests. (While a reply streams, the line may flash briefly.)'
+            : 'After each reply, Art Engine makes one extra short request that only picks the scene. Your replies stay untouched, but it costs an extra request and takes a moment longer.');
+        $('#ae_aimode').prop('disabled', !S.ai.on);
+    };
+    $('#ae_ai').prop('checked', S.ai.on).on('change', e => { S.ai.on = e.target.checked; save(); aiHint(); setInjection(false); render(); });
+    $('#ae_aimode').val(S.ai.mode).on('change', e => { S.ai.mode = e.target.value; save(); aiHint(); setInjection(false); });
+    aiHint();
+    $('#ae_aishow').on('click', () => {
+        const t = aiInstruction(S.ai.mode === 'call');
+        const html = t ? `<pre style="white-space:pre-wrap;text-align:left">${esc(t)}</pre>`
+            : '<p>Nothing to choose right now. The AI gets an instruction once there are at least two backgrounds, or a character on stage has at least two outfits with images.</p>';
+        ctx().callGenericPopup(html, ctx().POPUP_TYPE.TEXT, '', { wide: true });
+    });
     $('#ae_open').on('click', () => openWindow());
     $('#ae_pop').on('click', popOut);
     $('#ae_resetpos').on('click', () => {
@@ -1028,7 +1212,13 @@ jQuery(async () => {
     loadSettings();
     addUi();
     const { eventSource, eventTypes } = ctx();
-    eventSource.on(eventTypes.CHAT_CHANGED, onChatChanged);
+    eventSource.on(eventTypes.CHAT_CHANGED, () => { onChatChanged(); restoreFromChat(); });
     eventSource.on(eventTypes.GROUP_UPDATED, onChatChanged);
+    // the AI picks the scene
+    eventSource.on(eventTypes.GENERATION_STARTED, (type, _opt, dryRun) => setInjection(!dryRun && type !== 'quiet' && type !== 'impersonate'));
+    eventSource.on(eventTypes.MESSAGE_RECEIVED, onMessageReceived);
+    eventSource.on(eventTypes.GENERATION_ENDED, onGenerationEnded);
+    eventSource.on(eventTypes.MESSAGE_SWIPED, restoreFromChat);
+    eventSource.on(eventTypes.MESSAGE_DELETED, restoreFromChat);
     addEventListener('resize', () => P && place());
 });

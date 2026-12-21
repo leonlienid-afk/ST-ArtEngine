@@ -20,7 +20,21 @@ setInterval(() => {
 }, 3000);
 addEventListener('beforeunload', () => bc.postMessage({ type: 'bye' }));
 
-const fs = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+const back = document.getElementById('back');
+let wantFs = false, leaving = false;
+const enterFs = () => document.documentElement.requestFullscreen().then(() => { wantFs = true; back.hidden = true; }).catch(() => {});
+const fs = () => {
+    if (document.fullscreenElement) { leaving = true; wantFs = false; document.exitFullscreen(); }
+    else enterFs();
+};
+// If page fullscreen ends without being asked to (the browser can end it, e.g. when focus moves),
+// offer a one-click way back. Browser fullscreen (F11) isn't affected.
+document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) return;
+    if (wantFs && !leaving) { back.hidden = false; clearTimeout(back.t); back.t = setTimeout(() => { back.hidden = true; }, 15000); }
+    wantFs = false; leaving = false;
+});
+back.addEventListener('click', e => { e.stopPropagation(); enterFs(); });
 document.getElementById('fs').addEventListener('click', fs);
 addEventListener('dblclick', fs);
 addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') fs(); });
