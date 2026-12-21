@@ -140,9 +140,6 @@ const CSS = `
 .aes-sh{transform-origin:50% 50%;transition:transform .6s}
 .aes-glow,.aes-wrap{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;opacity:0;transition:opacity .8s}
 .aes-glow{background:radial-gradient(circle at var(--lx) var(--ly),rgb(var(--lc)/.55),rgb(var(--lc)/.18) 22%,transparent 55%)}
-.aes-rays{position:absolute;inset:-20%;background:repeating-conic-gradient(from 0deg at var(--lx2) var(--ly2),rgb(var(--lc)/.16) 0 3deg,transparent 3deg 11deg);-webkit-mask:radial-gradient(circle at var(--lx2) var(--ly2),#000 0,#0008 25%,transparent 60%);mask:radial-gradient(circle at var(--lx2) var(--ly2),#000 0,#0008 25%,transparent 60%);transform-origin:var(--lx2) var(--ly2)}
-@keyframes aes-rays{from{rotate:-2deg}to{rotate:2deg}}
-.aes[data-motion=on] .aes-rays{animation:aes-rays 18s ease-in-out infinite alternate}
 .aes-wrap{background:radial-gradient(circle at var(--lx) var(--ly),rgb(var(--lc)/.22),transparent 45%)}
 .aes-finish{position:absolute;inset:0;pointer-events:none;z-index:800}
 .aes-finish::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 75% 70% at 50% 48%,transparent 55%,rgb(0 0 0/calc(.55*var(--fin,.5))) 100%)}
@@ -150,7 +147,7 @@ const CSS = `
 @keyframes aes-grain{0%{translate:0 0}20%{translate:-3% 2%}40%{translate:2% -4%}60%{translate:-4% -1%}80%{translate:3% 3%}100%{translate:0 0}}
 .aes[data-motion=on] .aes-finish::after{animation:aes-grain .9s steps(5) infinite}
 .aes.full .aes-glow,.aes.full .aes-wrap{display:none}
-@media (prefers-reduced-motion:reduce){.aes .aes-rays,.aes .aes-finish::after,.aes-sp.talk .aes-fig{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.aes .aes-finish::after,.aes-sp.talk .aes-fig{animation:none!important}}
 @media (prefers-reduced-motion:reduce){.aes .aes-fig img,.aes .aes-bg,.aes .aes-layer,.aes .aes-cam,.aes-sp{animation:none!important}}
 .aes-msg[hidden]{display:none}
 .aes-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:#fff9;font:15px sans-serif;pointer-events:none}
@@ -175,7 +172,7 @@ export class Stage {
         this.items = []; this.bgA = null; this.hz = .9; this.front = 0; this.bgUrl = null; this.full = null;
         root.classList.add('aes');
         root.classList.toggle('interactive', !!opt.interactive);
-        root.innerHTML = `<div class="aes-cam"><div class="aes-bg"><img alt=""><img alt=""><div class="aes-glow"><div class="aes-rays"></div></div></div><div class="aes-layer"></div><div class="aes-wrap"></div></div><img class="aes-full" alt=""><div class="aes-finish"></div>
+        root.innerHTML = `<div class="aes-cam"><div class="aes-bg"><img alt=""><img alt=""><div class="aes-glow"></div></div><div class="aes-layer"></div><div class="aes-wrap"></div></div><img class="aes-full" alt=""><div class="aes-finish"></div>
             <div class="aes-hz" tabindex="0" role="slider" aria-label="Horizon (eye level)"><span></span></div><div class="aes-msg" hidden></div>
             <svg class="aes-fx" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>`;
         this.$ = s => root.querySelector(s);
@@ -223,10 +220,7 @@ export class Stage {
             const k = clamp((b.hi.lum - .62) / .3, 0, 1) * clamp((b.hi.lum - b.lum) / .3, 0, 1);
             const lc = b.hi.c.map(v => Math.round(v + (255 - v) * .3)).join(' ');
             for (const el of [glow, wrap]) { el.style.setProperty('--lx', x.toFixed(1) + '%'); el.style.setProperty('--ly', y.toFixed(1) + '%'); el.style.setProperty('--lc', lc); }
-            // rays are drawn in a box 20% larger on each side
-            glow.style.setProperty('--lx2', ((x + 20) / 1.4).toFixed(1) + '%'); glow.style.setProperty('--ly2', ((y + 20) / 1.4).toFixed(1) + '%');
             glow.style.opacity = (k * .9).toFixed(2); wrap.style.opacity = (k * .8).toFixed(2);
-            glow.querySelector('.aes-rays').style.display = k > .35 && y < 60 ? '' : 'none';
         } else { glow.style.opacity = 0; wrap.style.opacity = 0; }
         // lean: the camera shifts a little toward the speaker, like cutting between people
         const sp = sc.focus !== false && this.items.length > 1 ? this.items.find(it => it.key === sc.speaker) : null;
