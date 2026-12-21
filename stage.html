@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Art Engine stage</title>
+<style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #stage { position: fixed; inset: 0; }
+    #bar { position: fixed; top: 10px; right: 10px; display: flex; gap: 6px; opacity: 0; transition: opacity .25s; z-index: 1000; }
+    body:hover #bar, #bar:focus-within { opacity: 1; }
+    #bar button { font: 600 13px system-ui, sans-serif; color: #fff; background: #000a; border: 1px solid #fff3; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+    #bar button:hover { background: #000d; }
+    #status { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); font: 14px system-ui, sans-serif; color: #fffb; background: #000a; padding: 6px 14px; border-radius: 999px; z-index: 1000; }
+    #status[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="bar"><button id="fs" title="Fullscreen (F or double-click)">Fullscreen</button></div>
+<div id="status">Waiting for SillyTavern… keep its tab open.</div>
+<script type="module" src="stage.js"></script>
+</body>
+</html>

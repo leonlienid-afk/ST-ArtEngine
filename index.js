@@ -1,21 +1,38 @@
-// Art Engine: floating, resizable panels that store and show character images,
-// sorted by category tabs built from tags (location, outfit, mood).
-// Images are uploaded to SillyTavern's user images folder (the same folder the
-// built-in gallery uses for that character); only metadata is kept in settings.
+// Art Engine: a floating, resizable window that composites characters' transparent art
+// over a shared background library (the stage), and keeps each character's images
+// sorted into outfits. The stage can be popped out into its own window for a second monitor.
+// Images are uploaded to SillyTavern's user images folder; only metadata lives in settings.
+
+import { Stage, analyze, guessCal, isSprite, HEADS, DEFAULT_HEIGHT } from './engine.js';
 
 const MODULE = 'art_engine';
-const DIMS = [
-    { k: 'location', label: 'Location' },
-    { k: 'outfit', label: 'Outfit' },
-    { k: 'mood', label: 'Mood' },
-];
-const DEFAULTS = { autoOpen: true, chars: {}, layout: {}, last: null };
+const BG_FOLDER = 'ArtEngine_Backgrounds';
+const DEFAULTS = {
+    v: 2, autoOpen: true, followChat: true, calOnImport: true,
+    chars: {}, bgs: [],
+    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {} },
+    layout: null, view: 'stage', gid: null,
+};
 const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' };
+const SLIDERS = [
+    { k: 'size', label: 'Size', min: 40, max: 200 },
+    { k: 'light', label: 'Light match', min: 0, max: 100 },
+    { k: 'match', label: 'Color match', min: 0, max: 100 },
+    { k: 'br', label: 'Brightness', min: 50, max: 150 },
+    { k: 'sat', label: 'Saturation', min: 0, max: 200 },
+    { k: 'haze', label: 'Haze', min: 0, max: 100 },
+    { k: 'rim', label: 'Rim light', min: 0, max: 100 },
+    { k: 'grain', label: 'Grain', min: 0, max: 100 },
+    { k: 'soft', label: 'Edge soften', min: 0, max: 100 },
+    { k: 'shadow', label: 'Ground shadow', min: 0, max: 100 },
+];
 
 const ctx = () => SillyTavern.getContext();
-let S;                 // settings
-const panels = [];     // open panels
+let S;            // settings
+let P = null;     // the open window, if any
 let zTop = 2100;
+const bc = new BroadcastChannel('art_engine');
+let popWin = null, popSeen = 0;
 
 /* ---------- helpers ---------- */
 
@@ -23,18 +40,47 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 /** Paths are stored as "user/images/<folder>/<file>" (no leading slash, forward slashes). */
 const normPath = path => String(path).replace(/\\/g, '/').replace(/^\/+/, '');
-const src = path => encodeURI(normPath(path));
+/** Absolute URL, so the pop-out window (served from the extension folder) resolves it too. */
+const abs = path => new URL(encodeURI(normPath(path)), document.baseURI).href;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const save = () => ctx().saveSettingsDebounced();
 const toast = (type, msg) => window.toastr?.[type]?.(msg, 'Art Engine');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function parseH(s) {
+    s = String(s).trim().toLowerCase().replace(/[’′]/g, "'").replace(/[”″]/g, '"'); let m;
+    if ((m = s.match(/^(\d+(?:\.\d+)?)\s*cm$/))) return +m[1];
+    if ((m = s.match(/^(\d)\s*(?:'|ft|feet)\s*(\d{1,2}(?:\.\d+)?)?\s*(?:"|in|inches)?$/))) return Math.round((+m[1] * 12 + (+m[2] || 0)) * 2.54);
+    if ((m = s.match(/^(\d+(?:\.\d+)?)$/))) { const v = +m[1]; return v < 10 ? Math.round(v * 30.48) : v; }
+    return null;
+}
+function fmtH(cm) { const i = Math.round(cm / 2.54); return `${Math.round(cm)} cm (${Math.floor(i / 12)}′${i % 12}″)`; }
+const validH = v => v && v >= 50 && v <= 260;
+
+/* ---------- settings + migration from version 1 ---------- */
 
 function loadSettings() {
     const all = ctx().extensionSettings;
-    all[MODULE] = Object.assign({}, DEFAULTS, all[MODULE] || {});
-    S = all[MODULE];
+    const old = all[MODULE] || {};
+    S = all[MODULE] = Object.assign(structuredClone(DEFAULTS), old);
+    S.scene = Object.assign(structuredClone(DEFAULTS.scene), old.scene || {});
+    if ((old.v || 1) < 2) {
+        // v1 had location/outfit/mood tags and category tabs. Only outfits are kept.
+        for (const c of Object.values(S.chars)) {
+            const outfits = new Map();
+            const want = name => { if (!name) return null; const k = name.toLowerCase(); if (!outfits.has(k)) outfits.set(k, { id: uid(), name }); return outfits.get(k).id; };
+            for (const cat of c.cats || []) want(cat.tags?.outfit);
+            for (const i of c.imgs || []) i.outfit = want(i.tags?.outfit);
+            c.outfits = [...outfits.values()];
+            delete c.cats;
+            for (const i of c.imgs || []) delete i.tags;
+        }
+        S.layout = null; S.v = 2;
+        save();
+    }
     for (const c of Object.values(S.chars)) {
-        c.cats ||= []; c.imgs ||= [];
-        for (const i of c.imgs) { i.tags ||= {}; i.path = normPath(i.path); }
+        c.outfits ||= []; c.imgs ||= []; c.height ??= null;
+        for (const i of c.imgs) { i.path = normPath(i.path); i.look ||= {}; }
     }
 }
 
@@ -44,33 +90,48 @@ function galleryFolder(avatar, fallback) {
     const ch = avatar && stChar(avatar);
     return ctx().extensionSettings.gallery?.folders?.[avatar] ?? ch?.name ?? fallback;
 }
+/** The image a character currently shows on stage. */
+function currentImg(c) {
+    return c.imgs.find(i => i.id === c.cur) || c.imgs.find(i => i.kind !== 'full') || c.imgs[0] || null;
+}
+const outfitName = (c, id) => c.outfits.find(o => o.id === id)?.name || 'Unsorted';
 
-/** Images shown for a panel's current tab and filters. */
-function viewImages(p, c, ignoreDim) {
-    const cat = c.cats.find(x => x.id === p.tab);
-    return c.imgs.filter(img => {
-        if (cat) for (const d of DIMS) if (cat.tags[d.k] && img.tags[d.k] !== cat.tags[d.k]) return false;
-        for (const [k, v] of Object.entries(p.filters)) if (k !== ignoreDim && (img.tags[k] || '') !== v) return false;
-        return true;
+/* ---------- the scene, shared with the pop-out ---------- */
+
+function buildScene() {
+    const bg = S.bgs.find(b => b.id === S.scene.bg);
+    const cast = [];
+    for (const cid of S.scene.cast) {
+        const c = S.chars[cid], img = c && currentImg(c);
+        if (!img) continue;
+        cast.push({ key: cid, url: abs(img.path), height: c.height || DEFAULT_HEIGHT, cal: img.cal || null, look: img.look || {}, pos: S.scene.pos[cid] || null, flip: S.scene.flip[cid] ?? null });
+    }
+    return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast };
+}
+let pushQ = 0;
+function pushScene() {
+    cancelAnimationFrame(pushQ);
+    pushQ = requestAnimationFrame(() => {
+        const sc = buildScene();
+        if (P?.stage) P.stage.set({ ...sc, sel: P.ssel }).then(() => updateDrawer());
+        bc.postMessage({ type: 'scene', scene: sc });
     });
 }
-/** Every value a dimension has for a character, from its images and categories. */
-function values(c, k) {
-    const set = new Set();
-    for (const i of c.imgs) if (i.tags[k]) set.add(i.tags[k]);
-    for (const x of c.cats) if (x.tags[k]) set.add(x.tags[k]);
-    return [...set].sort((a, b) => a.localeCompare(b));
+bc.onmessage = e => {
+    const m = e.data || {};
+    if (m.type === 'hello') { popSeen = Date.now(); bc.postMessage({ type: 'scene', scene: buildScene() }); renderPopBtn(); }
+    if (m.type === 'here') { const was = popOpen(); popSeen = Date.now(); if (!was) renderPopBtn(); }
+    if (m.type === 'bye') { popSeen = 0; popWin = null; setTimeout(renderPopBtn, 100); }
+};
+setInterval(() => bc.postMessage({ type: 'ping' }), 3000);
+const popOpen = () => (popWin && !popWin.closed) || Date.now() - popSeen < 8000;
+function popOut() {
+    const url = new URL('./stage.html', import.meta.url).href;
+    popWin = window.open(url, 'ae_stage', 'popup,width=1280,height=760');
+    if (!popWin) toast('warning', 'The browser blocked the pop-out window. Allow pop-ups for SillyTavern and try again.');
+    else { popWin.focus(); setTimeout(renderPopBtn, 500); }
 }
-/** Tags a newly added image gets: the tab's tags plus active filters. */
-function currentTags(p, c) {
-    const cat = c.cats.find(x => x.id === p.tab);
-    const t = {};
-    for (const d of DIMS) {
-        const v = cat?.tags[d.k] || p.filters[d.k];
-        if (v) t[d.k] = v;
-    }
-    return t;
-}
+function renderPopBtn() { P?.el.querySelector('[data-a=popout]')?.classList.toggle('on', popOpen()); }
 
 /* ---------- server calls ---------- */
 
@@ -82,31 +143,13 @@ function readBase64(file) {
         r.readAsDataURL(file);
     });
 }
-async function uploadFiles(p, files) {
-    const c = S.chars[p.cid];
-    if (!c) return;
-    const list = [...files].filter(f => FORMATS[f.type]);
-    if (!list.length) { toast('warning', 'Only PNG, JPG, WebP, GIF and BMP images can be added.'); return; }
-    const tags = currentTags(p, c);
-    let ok = 0;
-    for (const f of list) {
-        try {
-            const res = await fetch('/api/images/upload', {
-                method: 'POST',
-                headers: ctx().getRequestHeaders(),
-                body: JSON.stringify({ image: await readBase64(f), format: FORMATS[f.type], filename: `ae_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ch_name: c.folder }),
-            });
-            if (!res.ok) throw new Error(await res.text());
-            const { path } = await res.json();
-            c.imgs.push({ id: uid(), path: normPath(path), tags: { ...tags }, added: Date.now() });
-            ok++;
-        } catch (e) {
-            console.error('[Art Engine] upload failed', e);
-        }
-    }
-    save(); renderAll(p.cid);
-    if (ok) toast('success', `Added ${ok} image${ok > 1 ? 's' : ''} to ${c.name}.`);
-    if (ok < list.length) toast('error', `${list.length - ok} image${list.length - ok > 1 ? 's' : ''} could not be uploaded.`);
+async function upload(file, folder) {
+    const res = await fetch('/api/images/upload', {
+        method: 'POST', headers: ctx().getRequestHeaders(),
+        body: JSON.stringify({ image: await readBase64(file), format: FORMATS[file.type], filename: `ae_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ch_name: folder }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return normPath((await res.json()).path);
 }
 async function listFolder(folder) {
     const res = await fetch('/api/images/list', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ folder }) });
@@ -114,231 +157,341 @@ async function listFolder(folder) {
     return (await res.json()).map(f => `user/images/${folder}/${f}`);
 }
 async function deleteFile(path) {
-    const res = await fetch('/api/images/delete', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ path }) });
+    const res = await fetch('/api/images/delete', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ path: '/' + normPath(path) }) });
     return res.ok;
 }
+const imageFiles = files => {
+    const list = [...files].filter(f => FORMATS[f.type]);
+    if (!list.length) toast('warning', 'Only PNG, JPG, WebP, GIF and BMP images can be added.');
+    return list;
+};
+/** Measure an image once: is it a transparent cut-out, and a first-guess calibration. */
+async function measureImg(img) {
+    const a = await analyze(abs(img.path));
+    if (!a) return null;
+    const kind = isSprite(a) ? 'sp' : 'full';
+    let changed = img.kind !== kind;
+    img.kind = kind;
+    if (kind === 'sp' && !img.cal) { img.cal = guessCal(a); changed = true; }
+    if (changed) save();
+    return a;
+}
+const measuring = new Set();
+function measureAll(c) {
+    const todo = c.imgs.filter(i => !i.kind && !measuring.has(i.id));
+    if (!todo.length) return;
+    todo.forEach(i => measuring.add(i.id));
+    Promise.all(todo.map(measureImg)).then(() => { todo.forEach(i => measuring.delete(i.id)); if (P?.view === 'gallery') render(); pushScene(); });
+}
 
-/* ---------- panels ---------- */
+async function addCharImages(c, files, outfit) {
+    const list = imageFiles(files); if (!list.length) return;
+    const added = [];
+    for (const f of list) {
+        try { added.push({ id: uid(), path: await upload(f, c.folder), outfit: outfit || null, look: {}, added: Date.now() }); }
+        catch (e) { console.error('[Art Engine] upload failed', e); }
+    }
+    c.imgs.push(...added);
+    await Promise.all(added.map(measureImg));
+    save(); render(); pushScene();
+    if (added.length) toast('success', `Added ${plural(added.length, 'image')} to ${c.name}${outfit ? ` · ${outfitName(c, outfit)}` : ''}.`);
+    if (added.length < list.length) toast('error', `${plural(list.length - added.length, 'image')} could not be uploaded.`);
+    const sprites = added.filter(i => i.kind === 'sp');
+    if (S.calOnImport && sprites.length) queueCal(sprites.map(i => [c.id, i.id]));
+}
+async function addBackgrounds(files) {
+    const list = imageFiles(files); if (!list.length) return;
+    const added = [];
+    for (const f of list) {
+        try { added.push({ id: uid(), path: await upload(f, BG_FOLDER), name: niceName(f.name), horizon: null, added: Date.now() }); }
+        catch (e) { console.error('[Art Engine] upload failed', e); }
+    }
+    S.bgs.push(...added);
+    if (added.length && !S.bgs.some(b => b.id === S.scene.bg)) setBg(added[0].id);
+    save(); render(); pushScene();
+    if (added.length) toast('success', `Added ${plural(added.length, 'background')}. Name each one after its location so the AI can pick it later.`);
+    if (added.length < list.length) toast('error', `${plural(list.length - added.length, 'image')} could not be uploaded.`);
+}
+const niceName = n => String(n || 'Background').replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, s => s.toUpperCase()) || 'Background';
+function setBg(id) {
+    S.scene.bg = id; S.scene.pos = {}; // hand placement belongs to a background
+    save(); pushScene();
+}
 
-function openPanel(cid, auto = false) {
-    const have = panels.find(p => p.cid === cid && cid);
-    if (have) { have.min = false; place(have); front(have); return have; }
-    const p = { id: uid(), cid: cid || null, auto, tab: 'all', filters: {}, view: 'grid', idx: 0, edit: false, sel: new Set(), min: false, rows: 'location', cols: 'outfit', third: '' };
-    p.el = document.createElement('div');
-    p.el.className = 'ae-panel';
-    p.el.tabIndex = -1;
-    p.bubble = document.createElement('button');
-    p.bubble.className = 'ae-bubble';
-    p.bubble.title = 'Open Art Engine';
-    document.body.append(p.el, p.bubble);
-    panels.push(p);
-    wire(p);
-    const L = S.layout[cid] || {};
-    const n = panels.length - 1;
-    p.w = L.w || 420; p.h = L.h || 600;
-    p.x = L.x ?? innerWidth - p.w - 24 - n * 30; p.y = L.y ?? 70 + n * 30;
-    p.locked = !!L.locked;
-    resetView(p);
-    render(p); place(p); front(p);
-    return p;
+/* ---------- the window ---------- */
+
+function openWindow(view) {
+    if (!P) {
+        P = { view: S.view || 'stage', tab: 'all', gview: 'grid', idx: 0, edit: false, sel: new Set(), bsel: new Set(), ssel: null, hzOn: false, min: false, calQ: [] };
+        P.el = document.createElement('div'); P.el.className = 'ae-panel'; P.el.tabIndex = -1;
+        P.bubble = document.createElement('button'); P.bubble.className = 'ae-bubble'; P.bubble.title = 'Open Art Engine';
+        P.stageEl = document.createElement('div'); P.stageEl.className = 'ae-stage';
+        P.stage = new Stage(P.stageEl, {
+            interactive: true,
+            emptyText: 'Pick a background below, and put a character with transparent art on the stage.',
+            onSelect: key => { P.ssel = key; P.stage.scene.sel = key; P.stage.draw(false); updateDrawer(); P.el.querySelectorAll('.ae-castchip').forEach(x => x.classList.toggle('on', x.dataset.id === key)); },
+            onMove: (key, pos) => { S.scene.pos[key] = pos; save(); pushScene(); },
+            onHorizon: v => { const b = S.bgs.find(x => x.id === S.scene.bg); if (b) { b.horizon = v; save(); pushScene(); } },
+        });
+        document.body.append(P.el, P.bubble);
+        wire();
+        const L = S.layout || {};
+        P.w = L.w || 640; P.h = L.h || 600; P.x = L.x ?? innerWidth - P.w - 24; P.y = L.y ?? 60; P.locked = !!L.locked;
+    }
+    if (view) P.view = S.view = view;
+    P.min = false;
+    render(); place(); front(); pushScene();
 }
-function closePanel(p) {
-    p.el.remove(); p.bubble.remove();
-    panels.splice(panels.indexOf(p), 1);
+function closeWindow() { P.stage.destroy(); P.el.remove(); P.bubble.remove(); P = null; }
+function front() { P.el.style.zIndex = P.bubble.style.zIndex = ++zTop; }
+function place() {
+    P.w = clamp(P.w, 340, innerWidth - 8); P.h = clamp(P.h, 300, innerHeight - 8);
+    P.x = clamp(P.x, 4 - P.w + 80, innerWidth - 80); P.y = clamp(P.y, 4, innerHeight - 40);
+    Object.assign(P.el.style, { left: P.x + 'px', top: P.y + 'px', width: P.w + 'px', height: P.h + 'px' });
+    Object.assign(P.bubble.style, { left: clamp(P.x + P.w - 60, 4, innerWidth - 60) + 'px', top: P.y + 'px' });
+    P.el.hidden = P.min; P.bubble.hidden = !P.min;
+    P.el.classList.toggle('ae-locked', P.locked);
 }
-function front(p) { p.el.style.zIndex = p.bubble.style.zIndex = ++zTop; }
-function place(p) {
-    p.w = clamp(p.w, 300, innerWidth - 8); p.h = clamp(p.h, 260, innerHeight - 8);
-    p.x = clamp(p.x, 4 - p.w + 80, innerWidth - 80); p.y = clamp(p.y, 4, innerHeight - 40);
-    Object.assign(p.el.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px' });
-    Object.assign(p.bubble.style, { left: clamp(p.x, 4, innerWidth - 60) + 'px', top: p.y + 'px' });
-    p.el.hidden = p.min; p.bubble.hidden = !p.min;
-    p.el.classList.toggle('ae-locked', p.locked);
-}
-function saveLayout(p) {
-    if (!p.cid) return;
-    S.layout[p.cid] = { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), locked: p.locked };
-    save();
-}
-function resetView(p) {
-    p.tab = 'all'; p.filters = {}; p.edit = false; p.sel.clear(); p.idx = 0;
-    const c = S.chars[p.cid];
-    p.view = c && c.imgs.length === 1 ? 'viewer' : 'grid';
-}
-const renderAll = cid => panels.filter(p => p.cid === cid).forEach(render);
+function saveLayout() { S.layout = { x: Math.round(P.x), y: Math.round(P.y), w: Math.round(P.w), h: Math.round(P.h), locked: P.locked }; save(); }
 
 /* ---------- rendering ---------- */
 
-function render(p) {
-    const c = S.chars[p.cid];
-    if (p.cid && !c) p.cid = null;
-    if (c && S.last !== c.id) { S.last = c.id; save(); } // opening from the menu returns here
-    const linked = c?.avatar ? stChar(c.avatar) : null;
-    const opts = charList().map(x => `<option value="${esc(x.id)}"${x.id === p.cid ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+function render() {
+    if (!P) return;
+    const views = [['stage', 'fa-image', 'Stage'], ['gallery', 'fa-user', 'Characters'], ['bgs', 'fa-mountain-sun', 'Backgrounds']];
     let html = `
     <div class="ae-head">
         <i class="fa-solid fa-palette ae-logo" aria-hidden="true"></i>
         <span class="ae-title">Art Engine</span>
-        <select class="ae-char text_pole" aria-label="Character">${c ? '' : '<option value="" selected>Choose…</option>'}${opts}<option value="__new">+ Add new character</option></select>
-        ${c ? `<button class="ae-ib ae-link${c.avatar ? ' on' : ''}${c.avatar && !linked ? ' broken' : ''}" data-a="charset" title="${esc(c.avatar ? (linked ? `Linked to the character card “${linked.name}”` : 'Linked card not found') : 'Not linked to a character card')} · click for character settings"><i class="fa-solid fa-${c.avatar ? 'link' : 'link-slash'}"></i></button>` : ''}
+        <div class="ae-views" role="tablist">${views.map(([v, ic, l]) => `<button class="ae-view${P.view === v ? ' on' : ''}" data-view="${v}" role="tab" aria-selected="${P.view === v}" title="${l}"><i class="fa-solid ${ic}"></i><span>${l}</span></button>`).join('')}</div>
         <span class="ae-sp"></span>
-        <button class="ae-ib" data-a="lock" title="${p.locked ? 'Unlock position and size' : 'Lock position and size'}"><i class="fa-solid fa-${p.locked ? 'lock' : 'lock-open'}"></i></button>
+        <button class="ae-ib${popOpen() ? ' on' : ''}" data-a="popout" title="Pop out the stage into its own window (for a second monitor)"><i class="fa-solid fa-up-right-from-square"></i></button>
+        <button class="ae-ib" data-a="lock" title="${P.locked ? 'Unlock position and size' : 'Lock position and size'}"><i class="fa-solid fa-${P.locked ? 'lock' : 'lock-open'}"></i></button>
         <button class="ae-ib" data-a="min" title="Minimize"><i class="fa-solid fa-minus"></i></button>
         <button class="ae-ib" data-a="close" title="Close"><i class="fa-solid fa-xmark"></i></button>
     </div>`;
-    if (!c) {
-        html += `<div class="ae-body ae-empty"><i class="fa-solid fa-palette"></i><p>${S.chars && Object.keys(S.chars).length ? 'Choose a character above.' : 'Add your first character to start a gallery.'}</p><button class="menu_button" data-a="newchar">Add new character</button></div>`;
-        p.el.innerHTML = html + '<div class="ae-modal" hidden></div>';
-        p.bubble.innerHTML = '<i class="fa-solid fa-palette"></i>';
-        return;
-    }
-    if (p.view !== 'coverage') {
-        html += `<div class="ae-tabs" role="tablist">
-            <button class="ae-tab${p.tab === 'all' ? ' on' : ''}" data-tab="all" role="tab" aria-selected="${p.tab === 'all'}">All</button>
-            ${c.cats.map(x => `<button class="ae-tab${p.tab === x.id ? ' on' : ''}" data-tab="${esc(x.id)}" role="tab" aria-selected="${p.tab === x.id}" title="${esc(tagText(x.tags))}">${esc(x.name)}${p.edit ? ` <i class="fa-solid fa-pen ae-tabedit" data-a="editcat" data-id="${esc(x.id)}" title="Edit category"></i>` : ''}</button>`).join('')}
-            <button class="ae-tab ae-add" data-a="newcat" title="Add a category"><i class="fa-solid fa-plus"></i></button>
-        </div>`;
-        html += chips(p, c);
-    }
-    const imgs = viewImages(p, c);
-    if (p.view === 'coverage') html += coverage(p, c);
-    else if (!imgs.length) html += `<div class="ae-body ae-drop ae-empty"><i class="fa-solid fa-images"></i><p>Drop images here to add them${dropLabel(p, c)}.</p><label class="menu_button ae-file">Choose files<input type="file" accept="image/*" multiple></label></div>`;
-    else if (p.view === 'viewer') html += viewer(p, imgs);
-    else html += grid(p, imgs);
-    html += footer(p, c, imgs);
-    p.el.innerHTML = html + '<div class="ae-modal" hidden></div><div class="ae-dropmask">Drop to add images' + esc(dropLabel(p, c)) + '</div>';
-    const first = imgs[0] || c.imgs[0];
-    p.bubble.innerHTML = first ? `<img src="${src(first.path)}" alt="">` : '<i class="fa-solid fa-palette"></i>';
-    p.bubble.title = `Open Art Engine: ${c.name}`;
+    if (P.view === 'stage') html += stageView();
+    else if (P.view === 'gallery') html += galleryView();
+    else html += bgView();
+    // an open dialog survives a refresh
+    const keep = modalOpen() ? P.el.querySelector('.ae-modal') : null;
+    P.el.innerHTML = html + '<div class="ae-modal" hidden></div><div class="ae-dropmask"></div>';
+    if (keep) P.el.querySelector('.ae-modal').replaceWith(keep);
+    if (P.view === 'stage') { P.el.querySelector('.ae-stageslot').replaceWith(P.stageEl); P.stage.showHorizon(P.hzOn); updateDrawer(true); }
+    const bg = S.bgs.find(b => b.id === S.scene.bg);
+    P.bubble.innerHTML = bg ? `<img src="${esc(abs(bg.path))}" alt="">` : '<i class="fa-solid fa-palette"></i>';
 }
-function tagText(tags) { return DIMS.filter(d => tags[d.k]).map(d => `${d.label}: ${tags[d.k]}`).join(' · ') || 'No tags'; }
-function dropLabel(p, c) {
-    const t = currentTags(p, c);
-    const parts = DIMS.filter(d => t[d.k]).map(d => t[d.k]);
-    return parts.length ? ` as ${parts.join(' · ')}` : ` to ${c.name}`;
-}
-function chips(p, c) {
-    const cat = c.cats.find(x => x.id === p.tab);
-    let out = '';
-    for (const d of DIMS) {
-        if (cat?.tags[d.k]) continue;
-        const vals = [...new Set(viewImages(p, c, d.k).map(i => i.tags[d.k]).filter(Boolean))].sort();
-        if (!vals.length && !p.filters[d.k]) continue;
-        if (p.filters[d.k] && !vals.includes(p.filters[d.k])) vals.push(p.filters[d.k]);
-        out += `<span class="ae-chiplabel">${d.label}</span>` + vals.map(v => `<button class="ae-chip${p.filters[d.k] === v ? ' on' : ''}" data-dim="${d.k}" data-val="${esc(v)}">${esc(v)}</button>`).join('');
-    }
-    return out ? `<div class="ae-chips">${out}</div>` : '';
-}
-function grid(p, imgs) {
-    return `<div class="ae-body ae-drop ae-grid${p.edit ? ' editing' : ''}">${imgs.map((i, n) => `
-        <button class="ae-thumb${p.sel.has(i.id) ? ' sel' : ''}" data-n="${n}" data-id="${esc(i.id)}" draggable="${p.edit}" title="${esc(tagText(i.tags))}">
-            <img src="${src(i.path)}" alt="" loading="lazy" draggable="false">
-            ${p.edit ? `<span class="ae-check"><i class="fa-solid fa-check"></i></span>` : ''}
-        </button>`).join('')}</div>`;
-}
-function viewer(p, imgs) {
-    p.idx = clamp(p.idx, 0, imgs.length - 1);
-    const i = imgs[p.idx];
-    return `<div class="ae-body ae-drop ae-viewer">
-        <div class="ae-main">
-            <img src="${src(i.path)}" alt="" draggable="false" data-a="lightbox" title="${esc(tagText(i.tags))} · click for full size">
-            ${imgs.length > 1 ? `<button class="ae-nav prev" data-a="prev" title="Previous (←)"><i class="fa-solid fa-chevron-left"></i></button><button class="ae-nav next" data-a="next" title="Next (→)"><i class="fa-solid fa-chevron-right"></i></button>` : ''}
-            ${imgs.length > 1 ? `<button class="ae-ib ae-back" data-a="grid" title="Back to all images"><i class="fa-solid fa-table-cells-large"></i></button>` : ''}
-        </div>
-        ${imgs.length > 1 ? `<div class="ae-strip">${imgs.map((x, n) => `<button class="ae-st${n === p.idx ? ' on' : ''}" data-n="${n}"><img src="${src(x.path)}" alt="" loading="lazy" draggable="false"></button>`).join('')}</div>` : ''}
+
+/* stage view */
+function stageView() {
+    const cast = S.scene.cast.filter(id => S.chars[id]);
+    const off = charList().filter(c => !cast.includes(c.id));
+    P.dropText = 'Drop backgrounds here (transparent art goes to the selected character)';
+    return `<div class="ae-stagewrap"><div class="ae-stageslot"></div></div>
+    <div class="ae-drawer" hidden></div>
+    <div class="ae-foot ae-stagebar">
+        <label class="ae-field" title="Background"><i class="fa-solid fa-mountain-sun"></i><select class="text_pole" data-a="setbg" aria-label="Background"><option value="">No background</option>${S.bgs.map(b => `<option value="${esc(b.id)}"${b.id === S.scene.bg ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+        <span class="ae-cast">${cast.map(id => `<span class="ae-castchip${P.ssel === id ? ' on' : ''}" data-a="pick" data-id="${esc(id)}" title="Select ${esc(S.chars[id].name)}">${esc(S.chars[id].name)}<button class="ae-x" data-a="uncast" data-id="${esc(id)}" title="Take ${esc(S.chars[id].name)} off the stage" aria-label="Take ${esc(S.chars[id].name)} off the stage"><i class="fa-solid fa-xmark"></i></button></span>`).join('')}
+        ${off.length ? `<select class="text_pole ae-addcast" data-a="addcast" aria-label="Put a character on the stage"><option value="">+ Character</option>${off.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}</span>
+        <span class="ae-sp"></span>
+        <button class="ae-ib${P.hzOn ? ' on' : ''}" data-a="hz" title="Show and drag the horizon (eye level) for this background" ${S.scene.bg ? '' : 'disabled'}><i class="fa-solid fa-ruler-horizontal"></i></button>
+        <button class="ae-ib" data-a="autoall" title="Auto: undo every hand adjustment on this stage"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
     </div>`;
 }
-function coverage(p, c) {
-    const others = DIMS.filter(d => d.k !== p.rows && d.k !== p.cols);
-    const third = others[0];
-    const rowsV = axis(c, p.rows), colsV = axis(c, p.cols);
-    const dimOpts = sel => DIMS.map(d => `<option value="${d.k}"${d.k === sel ? ' selected' : ''}>${d.label}</option>`).join('');
-    const pool = c.imgs.filter(i => !p.third || (i.tags[third.k] || '') === p.third);
-    let t = `<div class="ae-body ae-cov">
-        <div class="ae-covbar">
-            <label>Rows <select class="text_pole" data-cov="rows">${dimOpts(p.rows)}</select></label>
-            <label>Columns <select class="text_pole" data-cov="cols">${dimOpts(p.cols)}</select></label>
-            ${third ? `<label>${third.label} <select class="text_pole" data-cov="third"><option value="">Any</option>${values(c, third.k).map(v => `<option${v === p.third ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>` : ''}
-        </div>`;
-    if (!rowsV.length || !colsV.length) return t + `<p class="ae-hint">Tag some images (or add categories) with a ${DIMS.find(d => d.k === p.rows).label.toLowerCase()} and an ${DIMS.find(d => d.k === p.cols).label.toLowerCase()} to see coverage.</p></div>`;
-    t += `<div class="ae-covwrap"><table class="ae-covt"><tr><th></th>${colsV.map(v => `<th scope="col">${esc(v || 'Untagged')}</th>`).join('')}</tr>`;
-    for (const r of rowsV) {
-        t += `<tr><th scope="row">${esc(r || 'Untagged')}</th>`;
-        for (const col of colsV) {
-            const hit = pool.filter(i => (i.tags[p.rows] || '') === r && (i.tags[p.cols] || '') === col);
-            t += `<td><button class="ae-cell${hit.length ? ' full' : ''}" data-r="${esc(r)}" data-c="${esc(col)}" title="${esc((r || 'Untagged') + ' · ' + (col || 'Untagged'))}">${hit.length ? `<img src="${src(hit[0].path)}" alt="" loading="lazy"><span class="ae-count">${hit.length}</span>` : '<i class="fa-solid fa-plus"></i>'}</button></td>`;
-        }
-        t += '</tr>';
+/** The adjust drawer for the selected character. Rebuilt only when its contents change, so sliders keep working mid-drag. */
+function updateDrawer(force) {
+    const d = P?.el.querySelector('.ae-drawer'); if (!d) return;
+    const it = P.stage.items.find(i => i.key === P.ssel), c = S.chars[P.ssel];
+    if (!it || !c) { d.hidden = true; d.innerHTML = ''; d.dataset.sig = ''; return; }
+    const img = currentImg(c);
+    const sig = [c.id, img.id, img.outfit, img.cal?.ok, c.outfits.length, c.imgs.length, S.scene.flip[c.id]].join('|');
+    if (!force && d.dataset.sig === sig) {
+        d.querySelectorAll('input[data-look]').forEach(inp => {
+            if (inp === document.activeElement) return;
+            const k = inp.dataset.look, v = Math.round(k === 'size' ? it.size : it[k]);
+            inp.value = v; inp.nextElementSibling.textContent = v;
+            inp.parentElement.classList.toggle('set', img.look?.[k] != null);
+        });
+        return;
     }
-    return t + '</table></div><p class="ae-hint">Click a cell to open those images, or an empty one to drop images straight into it. Empty cells are fine: nothing has to be filled.</p></div>';
+    d.dataset.sig = sig;
+    const outfits = c.outfits.filter(o => c.imgs.some(i => i.outfit === o.id));
+    const unsorted = c.imgs.some(i => !c.outfits.some(o => o.id === i.outfit));
+    const inOutfit = c.imgs.filter(i => (i.outfit || null) === (img.outfit || null));
+    d.hidden = false;
+    d.innerHTML = `<div class="ae-drow">
+        <b>${esc(c.name)}</b>
+        ${outfits.length ? `<select class="text_pole" data-a="outfit" aria-label="Outfit">${outfits.map(o => `<option value="${esc(o.id)}"${o.id === img.outfit ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}${unsorted ? `<option value=""${!outfits.some(o => o.id === img.outfit) ? ' selected' : ''}>Unsorted</option>` : ''}</select>` : ''}
+        ${inOutfit.length > 1 ? `<button class="ae-ib" data-a="imgprev" title="Previous image in this outfit"><i class="fa-solid fa-chevron-left"></i></button><span class="ae-mute">${inOutfit.indexOf(img) + 1}/${inOutfit.length}</span><button class="ae-ib" data-a="imgnext" title="Next image in this outfit"><i class="fa-solid fa-chevron-right"></i></button>` : ''}
+        <span class="ae-sp"></span>
+        <button class="ae-ib" data-a="calsel" title="Calibrate this image (head, eyes, feet, facing)"><i class="fa-solid fa-ruler-vertical"></i></button>
+        <button class="ae-ib${S.scene.flip[c.id] != null ? ' on' : ''}" data-a="flip" title="Flip (turn the other way)"><i class="fa-solid fa-left-right"></i></button>
+        <button class="ae-ib" data-a="resetsel" title="Auto: undo hand adjustments for ${esc(c.name)}"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+        <button class="ae-ib" data-a="desel" title="Close"><i class="fa-solid fa-chevron-down"></i></button>
+    </div>
+    ${img.kind === 'sp' && !img.cal?.ok ? '<p class="ae-hint ae-warn"><i class="fa-solid fa-triangle-exclamation"></i> This image isn\'t calibrated yet, so its size is a guess. Click the ruler to calibrate it.</p>' : ''}
+    <div class="ae-sliders">${SLIDERS.map(s => {
+        const v = Math.round(s.k === 'size' ? it.size : it[s.k]), set = img.look?.[s.k] != null;
+        return `<label class="${set ? 'set' : ''}" title="${set ? 'Set by hand' : 'Auto'}"><span>${s.label}</span><input type="range" min="${s.min}" max="${s.max}" value="${v}" data-look="${s.k}"><output>${v}</output></label>`;
+    }).join('')}</div>`;
 }
-function axis(c, k) {
-    const v = values(c, k);
-    if (c.imgs.some(i => !i.tags[k])) v.push('');
-    return v;
+
+/* characters view */
+function viewImages(c) {
+    if (!c) return [];
+    if (P.tab === 'all') return c.imgs;
+    if (P.tab === 'none') return c.imgs.filter(i => !c.outfits.some(o => o.id === i.outfit));
+    return c.imgs.filter(i => i.outfit === P.tab);
 }
-function footer(p, c, imgs) {
-    if (p.view === 'coverage') return `<div class="ae-foot"><span>${c.imgs.length} image${c.imgs.length === 1 ? '' : 's'} in total</span><span class="ae-sp"></span><button class="menu_button" data-a="closecov"><i class="fa-solid fa-arrow-left"></i> Back</button></div>`;
-    if (p.edit) {
-        const n = p.sel.size;
+function galleryView() {
+    let c = S.chars[S.gid];
+    if (!c) { c = charList()[0]; S.gid = c?.id || null; }
+    const opts = charList().map(x => `<option value="${esc(x.id)}"${x.id === S.gid ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+    let html = `<div class="ae-sub">
+        <select class="text_pole ae-char" aria-label="Character">${c ? '' : '<option value="" selected>No characters yet</option>'}${opts}<option value="__new">+ Add new character</option></select>
+        ${c ? charBadge(c) : ''}
+        <span class="ae-sp"></span>
+        ${c ? `<button class="menu_button ae-small" data-a="tostage" title="Put ${esc(c.name)} on the stage" ${S.scene.cast.includes(c.id) ? 'disabled' : ''}><i class="fa-solid fa-image"></i> ${S.scene.cast.includes(c.id) ? 'On stage' : 'Put on stage'}</button>` : ''}
+    </div>`;
+    if (!c) {
+        P.dropText = 'Add a character first';
+        return html + `<div class="ae-body ae-empty"><i class="fa-solid fa-user-plus"></i><p>Add your first character: a name, their height, and optionally a link to their character card.</p><button class="menu_button" data-a="newchar">Add new character</button></div>`;
+    }
+    measureAll(c);
+    if (P.tab !== 'all' && P.tab !== 'none' && !c.outfits.some(o => o.id === P.tab)) P.tab = 'all';
+    const unsorted = c.imgs.filter(i => !c.outfits.some(o => o.id === i.outfit)).length;
+    if (P.tab === 'none' && !unsorted) P.tab = 'all';
+    const tab = (id, name, n, extra = '') => `<button class="ae-tab${P.tab === id ? ' on' : ''}" data-tab="${esc(id)}" role="tab" aria-selected="${P.tab === id}">${esc(name)} <span class="ae-n">${n}</span>${extra}</button>`;
+    html += `<div class="ae-tabs" role="tablist">
+        ${tab('all', 'All', c.imgs.length)}
+        ${c.outfits.map(o => tab(o.id, o.name, c.imgs.filter(i => i.outfit === o.id).length, P.edit ? ` <i class="fa-solid fa-pen ae-tabedit" data-a="editoutfit" data-id="${esc(o.id)}" title="Rename or delete this outfit"></i>` : '')).join('')}
+        ${unsorted ? tab('none', 'Unsorted', unsorted) : ''}
+        <button class="ae-tab ae-add" data-a="newoutfit" title="Add an outfit"><i class="fa-solid fa-plus"></i> Outfit</button>
+    </div>`;
+    const imgs = viewImages(c);
+    const where = P.tab === 'all' || P.tab === 'none' ? c.name : `${c.name} · ${outfitName(c, P.tab)}`;
+    P.dropText = `Drop to add images to ${where}`;
+    if (!imgs.length) html += `<div class="ae-body ae-drop ae-empty"><i class="fa-solid fa-images"></i><p>Drop images here to add them to ${esc(where)}.<br><span class="ae-mute">Transparent PNG cut-outs work best: they're placed on top of your backgrounds.</span></p><label class="menu_button ae-file">Choose files<input type="file" accept="image/*" multiple data-kind="char"></label></div>`;
+    else if (P.gview === 'viewer') html += viewer(c, imgs);
+    else html += grid(c, imgs);
+    return html + galleryFoot(c, imgs);
+}
+function charBadge(c) {
+    const linked = c.avatar ? stChar(c.avatar) : null;
+    const tip = `${c.avatar ? (linked ? `Linked to “${linked.name}”` : 'Linked card not found') : 'Not linked to a character card'} · ${c.height ? fmtH(c.height) : 'height not set'} · click for character settings`;
+    return `<button class="ae-ib ae-link${c.avatar ? ' on' : ''}${c.avatar && !linked ? ' broken' : ''}" data-a="charset" title="${esc(tip)}"><i class="fa-solid fa-${c.avatar ? 'link' : 'gear'}"></i></button>`;
+}
+function badges(c, i) {
+    return (i.id === currentImg(c)?.id ? '<span class="ae-badge cur" title="Shown on stage"><i class="fa-solid fa-star"></i></span>' : '')
+        + (i.kind === 'full' ? '<span class="ae-badge" title="Not transparent: shown on its own, without a background">Full scene</span>' : '')
+        + (i.kind === 'sp' && !i.cal?.ok ? '<span class="ae-badge warn">Calibrate</span>' : '');
+}
+function grid(c, imgs) {
+    return `<div class="ae-body ae-drop ae-grid${P.edit ? ' editing' : ''}">${imgs.map((i, n) => `
+        <button class="ae-thumb${P.sel.has(i.id) ? ' sel' : ''}${i.kind === 'sp' ? ' cut' : ''}" data-n="${n}" data-id="${esc(i.id)}" draggable="${P.edit}" title="${esc(outfitName(c, i.outfit))}">
+            <img src="${esc(abs(i.path))}" alt="" loading="lazy" draggable="false">${badges(c, i)}
+            ${P.edit ? '<span class="ae-check"><i class="fa-solid fa-check"></i></span>' : ''}
+        </button>`).join('')}</div>`;
+}
+function viewer(c, imgs) {
+    P.idx = clamp(P.idx, 0, imgs.length - 1);
+    const i = imgs[P.idx], onStage = i.id === currentImg(c)?.id && S.scene.cast.includes(c.id);
+    return `<div class="ae-body ae-drop ae-viewer">
+        <div class="ae-main${i.kind === 'sp' ? ' cut' : ''}">
+            <img src="${esc(abs(i.path))}" alt="" draggable="false" data-a="lightbox" title="Click for full size">
+            ${imgs.length > 1 ? '<button class="ae-nav prev" data-a="prev" title="Previous (←)"><i class="fa-solid fa-chevron-left"></i></button><button class="ae-nav next" data-a="next" title="Next (→)"><i class="fa-solid fa-chevron-right"></i></button>' : ''}
+            <button class="ae-ib ae-back" data-a="grid" title="Back to all images"><i class="fa-solid fa-table-cells-large"></i></button>
+        </div>
+        <div class="ae-vbar">
+            <span class="ae-mute">${esc(outfitName(c, i.outfit))} · ${P.idx + 1} of ${imgs.length}</span><span class="ae-sp"></span>
+            ${i.kind === 'sp' ? `<button class="menu_button ae-small" data-a="calimg" data-id="${esc(i.id)}"><i class="fa-solid fa-ruler-vertical"></i> ${i.cal?.ok ? 'Recalibrate' : 'Calibrate'}</button>` : ''}
+            <button class="menu_button ae-small${onStage ? ' ae-primary' : ''}" data-a="showimg" data-id="${esc(i.id)}" ${onStage ? 'disabled' : ''}><i class="fa-solid fa-star"></i> ${onStage ? 'On stage' : 'Show on stage'}</button>
+        </div>
+        ${imgs.length > 1 ? `<div class="ae-strip">${imgs.map((x, n) => `<button class="ae-st${n === P.idx ? ' on' : ''}" data-n="${n}"><img src="${esc(abs(x.path))}" alt="" loading="lazy" draggable="false"></button>`).join('')}</div>` : ''}
+    </div>`;
+}
+function galleryFoot(c, imgs) {
+    if (P.edit) {
+        const n = P.sel.size;
         return `<div class="ae-foot ae-editbar">
             <span>${n} selected</span>
-            <button class="menu_button" data-a="selall">${n === imgs.length && n ? 'Select none' : 'Select all'}</button>
-            <select class="text_pole" data-a="moveto" ${n ? '' : 'disabled'} aria-label="Move selected to category"><option value="">Move to…</option>${c.cats.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>
-            <button class="menu_button" data-a="tags" ${n ? '' : 'disabled'}><i class="fa-solid fa-tags"></i> Tags</button>
-            <button class="menu_button ae-danger" data-a="remove" ${n ? '' : 'disabled'}><i class="fa-solid fa-trash"></i> Remove</button>
+            <button class="menu_button ae-small" data-a="selall">${n === imgs.length && n ? 'Select none' : 'Select all'}</button>
+            <select class="text_pole" data-a="moveto" ${n ? '' : 'disabled'} aria-label="Move selected to outfit"><option value="">Move to…</option>${c.outfits.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}<option value="__none">Unsorted</option></select>
+            <button class="menu_button ae-small ae-danger" data-a="remove" ${n ? '' : 'disabled'}><i class="fa-solid fa-trash"></i> Remove</button>
             <span class="ae-sp"></span>
-            <button class="menu_button" data-a="edit">Done</button>
+            <button class="menu_button ae-small" data-a="edit">Done</button>
         </div>`;
     }
     return `<div class="ae-foot">
-        <span>${imgs.length} image${imgs.length === 1 ? '' : 's'}</span>
-        <span class="ae-sp"></span>
-        <label class="ae-ib ae-file" title="Add images from your computer"><i class="fa-solid fa-plus"></i><input type="file" accept="image/*" multiple></label>
+        <span>${plural(imgs.length, 'image')}</span><span class="ae-sp"></span>
+        <label class="ae-ib ae-file" title="Add images from your computer"><i class="fa-solid fa-plus"></i><input type="file" accept="image/*" multiple data-kind="char"></label>
         <button class="ae-ib" data-a="import" title="Add images already in this character's gallery folder"><i class="fa-solid fa-folder-open"></i></button>
-        <button class="menu_button" data-a="edit" ${c.imgs.length ? '' : 'disabled'}><i class="fa-solid fa-pen"></i> Edit</button>
-        <button class="menu_button" data-a="coverage"><i class="fa-solid fa-table-cells"></i> Coverage</button>
+        <button class="menu_button ae-small" data-a="edit" ${c.imgs.length ? '' : 'disabled'}><i class="fa-solid fa-pen"></i> Edit</button>
     </div>`;
+}
+
+/* backgrounds view */
+function bgView() {
+    P.dropText = 'Drop to add backgrounds';
+    let html = '<div class="ae-sub"><span class="ae-mute">Shared by every character. Name each one after its location (Beach, Gym, Great Hall).</span></div>';
+    if (!S.bgs.length) html += `<div class="ae-body ae-drop ae-empty"><i class="fa-solid fa-mountain-sun"></i><p>Drop background images here.<br><span class="ae-mute">Scenes without people work best: characters are placed on top.</span></p><label class="menu_button ae-file">Choose files<input type="file" accept="image/*" multiple data-kind="bg"></label></div>`;
+    else html += `<div class="ae-body ae-drop ae-bggrid${P.edit ? ' editing' : ''}">${S.bgs.map(b => `
+        <button class="ae-bgtile${b.id === S.scene.bg ? ' cur' : ''}${P.bsel.has(b.id) ? ' sel' : ''}" data-bg="${esc(b.id)}" title="${P.edit ? 'Select' : 'Use on the stage'}">
+            <span class="ae-bgimg"><img src="${esc(abs(b.path))}" alt="" loading="lazy" draggable="false">${b.horizon == null ? '' : '<span class="ae-badge" title="Horizon set"><i class="fa-solid fa-ruler-horizontal"></i></span>'}${P.edit ? '<span class="ae-check"><i class="fa-solid fa-check"></i></span>' : ''}</span>
+            <span class="ae-bgname">${esc(b.name)}</span>
+        </button>`).join('')}</div>`;
+    if (P.edit) {
+        const n = P.bsel.size;
+        return html + `<div class="ae-foot ae-editbar"><span>${n} selected</span>
+            <button class="menu_button ae-small" data-a="renamebg" ${n === 1 ? '' : 'disabled'}><i class="fa-solid fa-i-cursor"></i> Rename</button>
+            <button class="menu_button ae-small ae-danger" data-a="removebg" ${n ? '' : 'disabled'}><i class="fa-solid fa-trash"></i> Remove</button>
+            <span class="ae-sp"></span><button class="menu_button ae-small" data-a="edit">Done</button></div>`;
+    }
+    return html + `<div class="ae-foot"><span>${plural(S.bgs.length, 'background')}</span><span class="ae-sp"></span>
+        <label class="ae-ib ae-file" title="Add backgrounds from your computer"><i class="fa-solid fa-plus"></i><input type="file" accept="image/*" multiple data-kind="bg"></label>
+        <button class="ae-ib" data-a="importbg" title="Add images already in the ${BG_FOLDER} folder"><i class="fa-solid fa-folder-open"></i></button>
+        <button class="menu_button ae-small" data-a="edit" ${S.bgs.length ? '' : 'disabled'}><i class="fa-solid fa-pen"></i> Edit</button></div>`;
 }
 
 /* ---------- events ---------- */
 
-function wire(p) {
-    const el = p.el;
-    el.addEventListener('pointerdown', () => front(p));
-    p.bubble.addEventListener('click', () => { p.min = false; place(p); front(p); });
-
+function wire() {
+    const el = P.el;
+    el.addEventListener('pointerdown', () => front());
+    P.bubble.addEventListener('click', () => { P.min = false; place(); front(); });
     // move by dragging the header
     el.addEventListener('pointerdown', e => {
-        if (!e.target.closest('.ae-head') || e.target.closest('button,select,input') || p.locked) return;
+        if (!e.target.closest('.ae-head') || e.target.closest('button,select,input') || P.locked) return;
         e.preventDefault();
-        const dx = e.clientX - p.x, dy = e.clientY - p.y;
-        const move = ev => { p.x = ev.clientX - dx; p.y = ev.clientY - dy; place(p); };
-        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); saveLayout(p); };
+        const dx = e.clientX - P.x, dy = e.clientY - P.y;
+        const move = ev => { P.x = ev.clientX - dx; P.y = ev.clientY - dy; place(); };
+        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); saveLayout(); };
         addEventListener('pointermove', move); addEventListener('pointerup', up);
     });
     // resize with the corner grip (CSS resize), saved when it changes
     let rt = 0;
     new ResizeObserver(() => {
-        if (p.el.hidden || !p.el.offsetWidth) return;
-        const w = p.el.offsetWidth, h = p.el.offsetHeight;
-        if (Math.abs(w - p.w) < 2 && Math.abs(h - p.h) < 2) return;
-        p.w = w; p.h = h;
-        clearTimeout(rt); rt = setTimeout(() => saveLayout(p), 400);
+        if (!P || P.el.hidden || !P.el.offsetWidth) return;
+        const w = P.el.offsetWidth, h = P.el.offsetHeight;
+        if (Math.abs(w - P.w) < 2 && Math.abs(h - P.h) < 2) return;
+        P.w = w; P.h = h;
+        clearTimeout(rt); rt = setTimeout(saveLayout, 400);
     }).observe(el);
 
-    el.addEventListener('click', e => onClick(p, e));
-    el.addEventListener('change', e => onChange(p, e));
+    el.addEventListener('click', onClick);
+    el.addEventListener('change', onChange);
+    el.addEventListener('input', onInput);
     el.addEventListener('keydown', e => {
         if (e.target.closest('input,select,textarea')) return;
-        if (p.view === 'viewer' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { step(p, e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
+        if (P.view === 'gallery' && P.gview === 'viewer' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { step(e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
     });
 
     // dropping files from the computer
-    let dragDepth = 0;
+    let depth = 0;
     const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
-    el.addEventListener('dragenter', e => { if (!hasFiles(e) || !S.chars[p.cid]) return; e.preventDefault(); dragDepth++; el.classList.add('ae-dropping'); });
-    el.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; el.classList.remove('ae-dropping'); } });
+    const mask = on => { el.classList.toggle('ae-dropping', on); const m = el.querySelector('.ae-dropmask'); if (m) m.textContent = P.dropText || 'Drop images here'; };
+    el.addEventListener('dragenter', e => { if (!hasFiles(e) || modalOpen()) return; e.preventDefault(); depth++; mask(true); });
+    el.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; mask(false); } });
     el.addEventListener('dragover', e => {
         if (hasFiles(e) || e.dataTransfer?.types.includes('application/x-ae')) { e.preventDefault(); e.stopPropagation(); }
         const tab = e.target.closest('.ae-tab[data-tab]');
@@ -351,131 +504,180 @@ function wire(p) {
         if (moving) {
             e.preventDefault(); e.stopPropagation();
             const tab = e.target.closest('.ae-tab[data-tab]');
-            if (tab && tab.dataset.tab !== 'all') moveTo(p, JSON.parse(moving), tab.dataset.tab);
+            if (tab && tab.dataset.tab !== 'all') moveTo(JSON.parse(moving), tab.dataset.tab === 'none' ? '__none' : tab.dataset.tab);
             return;
         }
         if (!hasFiles(e)) return;
         e.preventDefault(); e.stopPropagation();
-        dragDepth = 0; el.classList.remove('ae-dropping');
-        if (S.chars[p.cid]) uploadFiles(p, e.dataTransfer.files);
+        depth = 0; mask(false);
+        if (modalOpen()) return;
+        dropFiles(e.dataTransfer.files);
     });
-    // dragging thumbnails onto a tab (edit mode)
+    // dragging thumbnails onto an outfit tab (edit mode)
     el.addEventListener('dragstart', e => {
         const t = e.target.closest('.ae-thumb');
-        if (!t || !p.edit) return;
-        const ids = p.sel.has(t.dataset.id) ? [...p.sel] : [t.dataset.id];
+        if (!t || !P.edit) return;
+        const ids = P.sel.has(t.dataset.id) ? [...P.sel] : [t.dataset.id];
         e.dataTransfer.setData('application/x-ae', JSON.stringify(ids));
         e.dataTransfer.effectAllowed = 'move';
     });
 }
+async function dropFiles(files) {
+    if (P.view === 'bgs') return addBackgrounds(files);
+    if (P.view === 'gallery') {
+        const c = S.chars[S.gid]; if (!c) { toast('info', 'Add a character first.'); return; }
+        return addCharImages(c, files, P.tab !== 'all' && P.tab !== 'none' ? P.tab : null);
+    }
+    // stage: opaque images become backgrounds; transparent ones go to the selected character
+    const list = imageFiles(files), bgs = [], cuts = [];
+    for (const f of list) {
+        const u = URL.createObjectURL(f), a = await analyze(u);
+        URL.revokeObjectURL(u);
+        (isSprite(a) ? cuts : bgs).push(f);
+    }
+    if (bgs.length) await addBackgrounds(bgs);
+    if (cuts.length) {
+        const c = S.chars[P.ssel] || S.chars[S.scene.cast[0]];
+        if (!c) toast('info', 'Transparent images belong to a character. Open Characters and drop them there.');
+        else await addCharImages(c, cuts, currentImg(c)?.outfit || null);
+    }
+}
 
-function step(p, d) {
-    const c = S.chars[p.cid]; const n = viewImages(p, c).length;
+function step(d) {
+    const n = viewImages(S.chars[S.gid]).length;
     if (!n) return;
-    p.idx = (p.idx + d + n) % n; render(p);
+    P.idx = (P.idx + d + n) % n; render();
+}
+function cycleImg(c, d) {
+    const img = currentImg(c);
+    const list = c.imgs.filter(i => (i.outfit || null) === (img.outfit || null));
+    c.cur = list[(list.indexOf(img) + d + list.length) % list.length].id;
+    save(); pushScene();
 }
 
-function onChange(p, e) {
+function onInput(e) {
     const t = e.target;
+    if (!t.dataset.look) return;
+    const c = S.chars[P.ssel], img = c && currentImg(c); if (!img) return;
+    img.look[t.dataset.look] = +t.value;
+    t.nextElementSibling.textContent = t.value; t.parentElement.classList.add('set');
+    save(); pushScene();
+}
+function onChange(e) {
+    const t = e.target, a = t.dataset.a;
     if (t.classList.contains('ae-char')) {
-        if (t.value === '__new') { t.value = p.cid || ''; charForm(p); return; }
-        p.cid = t.value; p.auto = false;
-        const L = S.layout[p.cid];
-        if (L) { Object.assign(p, { x: L.x, y: L.y, w: L.w, h: L.h, locked: !!L.locked }); }
-        resetView(p); render(p); place(p);
+        if (t.value === '__new') { t.value = S.gid || ''; charForm(); return; }
+        S.gid = t.value; P.tab = 'all'; P.gview = 'grid'; P.edit = false; P.sel.clear(); save(); render(); return;
+    }
+    if (t.type === 'file' && t.files?.length) {
+        const files = [...t.files]; t.value = '';
+        if (t.dataset.kind === 'bg') addBackgrounds(files); else dropFiles(files);
         return;
     }
-    if (t.type === 'file' && t.files?.length) { uploadFiles(p, t.files); t.value = ''; return; }
-    if (t.dataset.cov) {
-        p[t.dataset.cov] = t.value;
-        if (t.dataset.cov !== 'third') {
-            // keep rows and columns different
-            const other = t.dataset.cov === 'rows' ? 'cols' : 'rows';
-            if (p[other] === t.value) p[other] = DIMS.find(d => d.k !== t.value && d.k !== p[t.dataset.cov]).k;
-            p.third = '';
-        }
-        render(p); return;
+    if (a === 'setbg') { setBg(t.value || null); render(); return; }
+    if (a === 'addcast' && t.value) { addToStage(t.value); return; }
+    if (a === 'outfit') {
+        const c = S.chars[P.ssel]; if (!c) return;
+        const match = i => (c.outfits.some(o => o.id === i.outfit) ? i.outfit : '') === t.value;
+        const first = c.imgs.find(i => match(i) && i.kind !== 'full') || c.imgs.find(match);
+        if (first) { c.cur = first.id; save(); pushScene(); }
+        return;
     }
-    if (t.dataset.a === 'moveto' && t.value) moveTo(p, [...p.sel], t.value);
+    if (a === 'moveto' && t.value) moveTo([...P.sel], t.value);
+}
+function addToStage(cid) {
+    if (!S.scene.cast.includes(cid)) S.scene.cast.push(cid);
+    S.scene.pos = {}; // the group is laid out again
+    save(); render(); pushScene();
 }
 
-function onClick(p, e) {
-    const c = S.chars[p.cid];
-    const a = e.target.closest('[data-a]')?.dataset.a;
-    const tab = e.target.closest('.ae-tab[data-tab]');
-    if (a === 'editcat') { e.stopPropagation(); catForm(p, c.cats.find(x => x.id === e.target.closest('[data-id]').dataset.id)); return; }
-    if (tab && !a) {
-        p.tab = tab.dataset.tab; p.filters = {}; p.idx = 0; p.sel.clear();
-        const n = viewImages(p, c).length;
-        p.view = n === 1 ? 'viewer' : 'grid';
-        render(p); return;
-    }
-    const chip = e.target.closest('.ae-chip');
-    if (chip) {
-        const { dim, val } = chip.dataset;
-        if (p.filters[dim] === val) delete p.filters[dim]; else p.filters[dim] = val;
-        p.idx = 0; p.sel.clear();
-        if (p.view === 'viewer' && viewImages(p, c).length > 1) p.view = 'grid';
-        render(p); return;
-    }
-    const thumb = e.target.closest('.ae-thumb');
-    if (thumb) {
-        if (p.edit) { const id = thumb.dataset.id; p.sel.has(id) ? p.sel.delete(id) : p.sel.add(id); render(p); }
-        else { p.idx = +thumb.dataset.n; p.view = 'viewer'; render(p); p.el.focus(); }
+function onClick(e) {
+    const t = e.target.closest('[data-a],[data-view],[data-tab],[data-bg],.ae-thumb,.ae-st');
+    if (!t || t.closest('.ae-modal')) return;
+    const a = t.dataset.a, c = S.chars[S.gid];
+    if (t.dataset.view) { P.view = S.view = t.dataset.view; P.edit = false; P.sel.clear(); P.bsel.clear(); save(); render(); pushScene(); return; }
+    if (a === 'editoutfit') { e.stopPropagation(); outfitForm(c, c.outfits.find(o => o.id === t.dataset.id)); return; }
+    if (t.dataset.tab) { P.tab = t.dataset.tab; P.idx = 0; P.sel.clear(); P.gview = viewImages(c).length === 1 ? 'viewer' : 'grid'; render(); return; }
+    if (t.dataset.bg) {
+        const id = t.dataset.bg;
+        if (P.edit) { P.bsel.has(id) ? P.bsel.delete(id) : P.bsel.add(id); render(); }
+        else { setBg(id); render(); toast('success', `Stage background: ${S.bgs.find(b => b.id === id)?.name}.`); }
         return;
     }
-    const st = e.target.closest('.ae-st');
-    if (st) { p.idx = +st.dataset.n; render(p); return; }
-    const cell = e.target.closest('.ae-cell');
-    if (cell) {
-        p.tab = 'all'; p.filters = {}; p.sel.clear(); p.idx = 0;
-        p.filters[p.rows] = cell.dataset.r; p.filters[p.cols] = cell.dataset.c;
-        const third = DIMS.find(d => d.k !== p.rows && d.k !== p.cols);
-        if (p.third) p.filters[third.k] = p.third;
-        // empty strings mean "untagged": keep them as filters so the view matches the cell
-        const n = viewImages(p, c).length;
-        p.view = n === 1 ? 'viewer' : 'grid';
-        render(p); return;
+    if (t.classList.contains('ae-thumb')) {
+        if (P.edit) { const id = t.dataset.id; P.sel.has(id) ? P.sel.delete(id) : P.sel.add(id); render(); }
+        else { P.idx = +t.dataset.n; P.gview = 'viewer'; render(); P.el.focus(); }
+        return;
     }
+    if (t.classList.contains('ae-st')) { P.idx = +t.dataset.n; render(); return; }
+    const sel = S.chars[P.ssel];
     switch (a) {
-        case 'close': closePanel(p); break;
-        case 'min': p.min = true; place(p); break;
-        case 'lock': p.locked = !p.locked; saveLayout(p); place(p); render(p); break;
-        case 'newchar': charForm(p); break;
-        case 'charset': charForm(p, c); break;
-        case 'newcat': catForm(p); break;
-        case 'prev': step(p, -1); break;
-        case 'next': step(p, 1); break;
-        case 'grid': p.view = 'grid'; render(p); break;
-        case 'lightbox': lightbox(p); break;
-        case 'edit': p.edit = !p.edit; p.sel.clear(); if (p.edit) p.view = 'grid'; render(p); break;
+        case 'close': closeWindow(); break;
+        case 'min': P.min = true; place(); break;
+        case 'lock': P.locked = !P.locked; saveLayout(); place(); render(); break;
+        case 'popout': popOut(); break;
+        case 'newchar': charForm(); break;
+        case 'charset': charForm(c); break;
+        case 'tostage': addToStage(c.id); toast('success', `${c.name} is on the stage.`); break;
+        case 'newoutfit': outfitForm(c); break;
+        case 'prev': step(-1); break;
+        case 'next': step(1); break;
+        case 'grid': P.gview = 'grid'; render(); break;
+        case 'lightbox': lightbox(viewImages(c), P.idx, n => { P.idx = n; render(); }); break;
+        case 'showimg':
+            c.cur = t.dataset.id;
+            if (!S.scene.cast.includes(c.id)) { S.scene.cast.push(c.id); S.scene.pos = {}; }
+            save(); render(); pushScene(); break;
+        case 'calimg': queueCal([[c.id, t.dataset.id]]); break;
+        case 'edit': P.edit = !P.edit; P.sel.clear(); P.bsel.clear(); if (P.edit) P.gview = 'grid'; render(); break;
         case 'selall': {
-            const imgs = viewImages(p, c);
-            if (p.sel.size === imgs.length) p.sel.clear(); else imgs.forEach(i => p.sel.add(i.id));
-            render(p); break;
+            const imgs = viewImages(c);
+            if (P.sel.size === imgs.length) P.sel.clear(); else imgs.forEach(i => P.sel.add(i.id));
+            render(); break;
         }
-        case 'tags': tagsForm(p); break;
-        case 'remove': removeForm(p); break;
-        case 'coverage': p.view = 'coverage'; p.edit = false; render(p); break;
-        case 'closecov': p.view = 'grid'; render(p); break;
-        case 'import': importFolder(p); break;
+        case 'remove': removeForm(c); break;
+        case 'import': importFolder(c); break;
+        case 'importbg': importBgFolder(); break;
+        case 'renamebg': bgForm(S.bgs.find(b => P.bsel.has(b.id))); break;
+        case 'removebg': removeBgForm(); break;
+        // stage
+        case 'pick': P.stage.opt.onSelect(t.dataset.id); break;
+        case 'uncast':
+            e.stopPropagation();
+            S.scene.cast = S.scene.cast.filter(x => x !== t.dataset.id); S.scene.pos = {};
+            if (P.ssel === t.dataset.id) P.ssel = null;
+            save(); render(); pushScene(); break;
+        case 'hz':
+            P.hzOn = !P.hzOn; P.stage.showHorizon(P.hzOn); t.classList.toggle('on', P.hzOn);
+            if (P.hzOn && S.bgs.find(b => b.id === S.scene.bg)?.horizon == null) toast('info', 'Drag the dashed line to the background\'s eye level: the horizon, or the height of a standing person\'s eyes.');
+            break;
+        case 'autoall':
+            S.scene.pos = {}; S.scene.flip = {};
+            for (const id of S.scene.cast) { const img = S.chars[id] && currentImg(S.chars[id]); if (img) img.look = {}; }
+            save(); pushScene(); updateDrawer(true); break;
+        case 'resetsel': if (sel) { delete S.scene.pos[sel.id]; delete S.scene.flip[sel.id]; currentImg(sel).look = {}; save(); pushScene(); } break;
+        case 'flip': if (sel) { const it = P.stage.items.find(i => i.key === sel.id); S.scene.flip[sel.id] = !it?.flipped; save(); pushScene(); } break;
+        case 'calsel': if (sel) queueCal([[sel.id, currentImg(sel).id]]); break;
+        case 'imgprev': if (sel) cycleImg(sel, -1); break;
+        case 'imgnext': if (sel) cycleImg(sel, 1); break;
+        case 'desel': P.stage.opt.onSelect(null); break;
     }
 }
 
-function moveTo(p, ids, catId) {
-    const c = S.chars[p.cid], cat = c.cats.find(x => x.id === catId);
-    if (!cat) return;
+function moveTo(ids, outfitId) {
+    const c = S.chars[S.gid]; if (!c) return;
+    const target = outfitId === '__none' ? null : outfitId;
     let n = 0;
-    for (const i of c.imgs) if (ids.includes(i.id)) { for (const d of DIMS) if (cat.tags[d.k]) i.tags[d.k] = cat.tags[d.k]; n++; }
-    p.sel.clear(); save(); renderAll(p.cid);
-    toast('success', `Moved ${n} image${n === 1 ? '' : 's'} to ${cat.name}.`);
+    for (const i of c.imgs) if (ids.includes(i.id)) { i.outfit = target; n++; }
+    P.sel.clear(); save(); render(); pushScene();
+    toast('success', `Moved ${plural(n, 'image')} to ${target ? outfitName(c, target) : 'Unsorted'}.`);
 }
 
-/* ---------- dialogs (inside the panel) ---------- */
+/* ---------- dialogs (inside the window) ---------- */
 
-function modal(p, title, body, buttons) {
-    const m = p.el.querySelector('.ae-modal');
-    m.innerHTML = `<form class="ae-dialog" role="dialog" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${body}<div class="ae-dbtns">${buttons.map((b, n) => `<button type="${b.primary ? 'submit' : 'button'}" class="menu_button${b.primary ? ' ae-primary' : ''}${b.danger ? ' ae-danger' : ''}" data-b="${n}">${esc(b.label)}</button>`).join('')}</div></form>`;
+function modal(title, bodyHtml, buttons, opt = {}) {
+    const m = P.el.querySelector('.ae-modal');
+    m.innerHTML = `<form class="ae-dialog${opt.wide ? ' wide' : ''}" role="dialog" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${bodyHtml}<div class="ae-dbtns">${buttons.map((b, n) => `<button type="${b.primary ? 'submit' : 'button'}" class="menu_button${b.primary ? ' ae-primary' : ''}${b.danger ? ' ae-danger' : ''}" data-b="${n}">${esc(b.label)}</button>`).join('')}</div></form>`;
     m.hidden = false;
     const f = m.querySelector('form');
     const close = () => { m.hidden = true; m.innerHTML = ''; };
@@ -485,174 +687,275 @@ function modal(p, title, body, buttons) {
         const b = buttons[+i]; if (b.primary) return;
         if (!b.act || b.act(f) !== false) close();
     });
-    f.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
-    f.querySelector('input,select')?.focus();
+    f.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); opt.onEsc?.(); } });
+    if (!opt.noFocus) f.querySelector('input:not([type=checkbox]):not([type=radio]),select')?.focus();
     return f;
 }
 const field = (f, n) => f.querySelector(`[name="${n}"]`);
+const modalOpen = () => !!P && !P.el.querySelector('.ae-modal')?.hidden && !!P.el.querySelector('.ae-modal');
 
-function charForm(p, c) {
+function charForm(c) {
     const cards = [...ctx().characters].filter(x => x?.avatar).sort((a, b) => a.name.localeCompare(b.name));
     const cur = ctx().characterId != null ? ctx().characters[ctx().characterId] : null;
     const linkVal = c ? c.avatar || '' : cur?.avatar || '';
-    const f = modal(p, c ? `Character settings: ${c.name}` : 'Add new character', `
+    const f = modal(c ? `Character settings: ${c.name}` : 'Add new character', `
         <label>Name<input class="text_pole" name="name" required value="${esc(c?.name ?? cur?.name ?? '')}" autocomplete="off"></label>
+        <label>Height<input class="text_pole" name="height" value="${esc(c?.height ? `${Math.round(c.height)} cm` : '')}" placeholder="e.g. 5'6&quot; or 168 cm" autocomplete="off"><span class="ae-hint ae-hout"></span></label>
         <label>Link to a character card<select class="text_pole" name="link"><option value="">Not linked</option>${cards.map(x => `<option value="${esc(x.avatar)}"${x.avatar === linkVal ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-        <p class="ae-hint">When linked, this gallery opens by itself whenever that character's chat (or a group chat they're in) is opened.</p>
+        <p class="ae-hint">When linked, this character goes on the stage by themselves whenever their chat (or a group chat they're in) opens.</p>
         <p class="ae-hint ae-folder"></p>`,
         [
-            ...(c ? [{ label: 'Delete', danger: true, act: () => { deleteChar(p, c); } }] : []),
+            ...(c ? [{ label: 'Delete', danger: true, act: () => { setTimeout(() => deleteChar(c)); } }] : []),
             { label: 'Cancel' },
             {
                 label: c ? 'Save' : 'Add character', primary: true, act: f => {
                     const name = field(f, 'name').value.trim();
                     if (!name) { field(f, 'name').focus(); return false; }
-                    const avatar = field(f, 'link').value || null;
-                    if (c) {
-                        c.name = name; c.avatar = avatar;
-                    } else {
-                        const n = { id: uid(), name, avatar, folder: galleryFolder(avatar, name), cats: [], imgs: [], created: Date.now() };
-                        S.chars[n.id] = n; p.cid = n.id; p.auto = false; resetView(p);
+                    const hs = field(f, 'height').value.trim(), hv = parseH(hs);
+                    if (hs && !validH(hv)) { field(f, 'height').focus(); return false; }
+                    const avatar = field(f, 'link').value || null, height = hs ? hv : null;
+                    if (c) Object.assign(c, { name, avatar, height });
+                    else {
+                        const n = { id: uid(), name, avatar, height, folder: galleryFolder(avatar, name), outfits: [], imgs: [], cur: null, created: Date.now() };
+                        S.chars[n.id] = n; S.gid = n.id; P.tab = 'all'; P.gview = 'grid'; P.view = S.view = 'gallery';
+                        // a linked character in the open chat goes straight on stage
+                        if (avatar && S.followChat && chatAvatars().includes(avatar) && !S.scene.cast.includes(n.id)) S.scene.cast.push(n.id);
                     }
-                    save(); panels.forEach(render);
+                    save(); render(); pushScene();
                 },
             },
         ]);
-    const folderInfo = () => {
+    const info = () => {
         const fol = c ? c.folder : galleryFolder(field(f, 'link').value, field(f, 'name').value.trim() || 'the character name');
         f.querySelector('.ae-folder').textContent = `Images are stored in user/images/${fol}${c ? '' : ', the same folder SillyTavern\'s gallery uses'}.`;
+        const hs = field(f, 'height').value.trim(), hv = parseH(hs);
+        f.querySelector('.ae-hout').textContent = hs ? (validH(hv) ? '= ' + fmtH(hv) : 'Try 5\'6" or 168 cm') : `Sizes characters next to each other on the stage. Blank uses ${fmtH(DEFAULT_HEIGHT)}.`;
     };
-    f.addEventListener('input', folderInfo);
-    field(f, 'link').addEventListener('change', () => { if (!c && !field(f, 'name').value.trim()) field(f, 'name').value = stChar(field(f, 'link').value)?.name || ''; folderInfo(); });
-    folderInfo();
+    f.addEventListener('input', info);
+    field(f, 'link').addEventListener('change', () => { if (!c && !field(f, 'name').value.trim()) field(f, 'name').value = stChar(field(f, 'link').value)?.name || ''; info(); });
+    info();
 }
-function deleteChar(p, c) {
-    setTimeout(() => modal(p, `Delete ${c.name} from Art Engine?`, `<p>This removes the character, their categories and tags from Art Engine. The image files stay in <b>user/images/${esc(c.folder)}</b>, so you can import them again later.</p>`, [
+function deleteChar(c) {
+    modal(`Delete ${c.name} from Art Engine?`, `<p>This removes the character and their outfits from Art Engine. The image files stay in <b>user/images/${esc(c.folder)}</b>, so you can import them again later.</p>`, [
         { label: 'Cancel' },
         {
             label: 'Delete', primary: true, danger: true, act: () => {
-                delete S.chars[c.id]; delete S.layout[c.id]; save();
-                for (const q of [...panels]) if (q.cid === c.id) { q.cid = charList()[0]?.id || null; resetView(q); render(q); }
-            },
-        },
-    ]));
-}
-
-function tagInputs(c, vals = {}, mixed = {}) {
-    return DIMS.map(d => `<label>${d.label}<input class="text_pole" name="${d.k}" list="ae-dl-${d.k}" value="${esc(vals[d.k] || '')}" placeholder="${mixed[d.k] ? 'Mixed: leave blank to keep' : 'None'}" autocomplete="off"><datalist id="ae-dl-${d.k}">${values(c, d.k).map(v => `<option value="${esc(v)}">`).join('')}</datalist></label>`).join('');
-}
-function catForm(p, cat) {
-    const c = S.chars[p.cid];
-    const f = modal(p, cat ? `Edit category: ${cat.name}` : 'Add a category', `
-        <label>Category name<input class="text_pole" name="name" required value="${esc(cat?.name || '')}" placeholder="e.g. Gym" autocomplete="off"></label>
-        <p class="ae-hint">This tab shows images with all of the tags below. Images dropped into it get these tags. Leave a tag blank to not use it.</p>
-        ${tagInputs(c, cat?.tags)}`,
-        [
-            ...(cat ? [{ label: 'Delete', danger: true, act: () => { c.cats = c.cats.filter(x => x !== cat); if (p.tab === cat.id) p.tab = 'all'; save(); renderAll(c.id); } }] : []),
-            { label: 'Cancel' },
-            {
-                label: cat ? 'Save' : 'Add category', primary: true, act: f => {
-                    const name = field(f, 'name').value.trim();
-                    if (!name) { field(f, 'name').focus(); return false; }
-                    const tags = {};
-                    for (const d of DIMS) { const v = field(f, d.k).value.trim(); if (v) tags[d.k] = v; }
-                    if (!Object.keys(tags).length) tags.location = name;
-                    if (cat) Object.assign(cat, { name, tags });
-                    else { const n = { id: uid(), name, tags }; c.cats.push(n); p.tab = n.id; p.filters = {}; p.view = 'grid'; }
-                    save(); renderAll(c.id);
-                },
-            },
-        ]);
-    if (!cat) {
-        // suggest the name as the location until a location is typed
-        field(f, 'name').addEventListener('input', () => { field(f, 'location').placeholder = field(f, 'name').value.trim() || 'None'; });
-    }
-}
-function tagsForm(p) {
-    const c = S.chars[p.cid];
-    const imgs = c.imgs.filter(i => p.sel.has(i.id));
-    const vals = {}, mixed = {};
-    for (const d of DIMS) {
-        const set = new Set(imgs.map(i => i.tags[d.k] || ''));
-        if (set.size === 1) vals[d.k] = [...set][0]; else mixed[d.k] = true;
-    }
-    modal(p, `Tags for ${imgs.length} image${imgs.length === 1 ? '' : 's'}`, tagInputs(c, vals, mixed), [
-        { label: 'Cancel' },
-        {
-            label: 'Save tags', primary: true, act: f => {
-                for (const d of DIMS) {
-                    const v = field(f, d.k).value.trim();
-                    if (mixed[d.k] && !v) continue;
-                    for (const i of imgs) { if (v) i.tags[d.k] = v; else delete i.tags[d.k]; }
-                }
-                p.sel.clear(); save(); renderAll(c.id);
+                delete S.chars[c.id];
+                S.scene.cast = S.scene.cast.filter(x => x !== c.id); delete S.scene.pos[c.id]; delete S.scene.flip[c.id];
+                if (S.gid === c.id) S.gid = charList()[0]?.id || null;
+                if (P.ssel === c.id) P.ssel = null;
+                save(); render(); pushScene();
             },
         },
     ]);
 }
-function removeForm(p) {
-    const c = S.chars[p.cid];
-    const imgs = c.imgs.filter(i => p.sel.has(i.id));
-    modal(p, `Remove ${imgs.length} image${imgs.length === 1 ? '' : 's'}?`, `
+function outfitForm(c, o) {
+    modal(o ? `Outfit: ${o.name}` : 'Add an outfit', `
+        <label>Outfit name<input class="text_pole" name="name" required value="${esc(o?.name || '')}" placeholder="e.g. Workout, Swimsuit, Casual, Armor" autocomplete="off"></label>
+        <p class="ae-hint">${o ? 'Deleting an outfit keeps its images: they move to Unsorted.' : 'Images dropped into this tab belong to the outfit.'}</p>`,
+        [
+            ...(o ? [{ label: 'Delete', danger: true, act: () => { c.outfits = c.outfits.filter(x => x !== o); for (const i of c.imgs) if (i.outfit === o.id) i.outfit = null; if (P.tab === o.id) P.tab = 'all'; save(); render(); pushScene(); } }] : []),
+            { label: 'Cancel' },
+            {
+                label: o ? 'Save' : 'Add outfit', primary: true, act: f => {
+                    const name = field(f, 'name').value.trim();
+                    if (!name) { field(f, 'name').focus(); return false; }
+                    if (c.outfits.some(x => x !== o && x.name.toLowerCase() === name.toLowerCase())) { toast('warning', `${c.name} already has an outfit called ${name}.`); return false; }
+                    if (o) o.name = name;
+                    else { const n = { id: uid(), name }; c.outfits.push(n); P.tab = n.id; P.gview = 'grid'; }
+                    save(); render(); pushScene();
+                },
+            },
+        ]);
+}
+function removeForm(c) {
+    const imgs = c.imgs.filter(i => P.sel.has(i.id));
+    modal(`Remove ${plural(imgs.length, 'image')}?`, `
         <p>They'll be removed from ${esc(c.name)}'s Art Engine gallery.</p>
         <label class="checkbox_label"><input type="checkbox" name="files"> Also delete the image files from SillyTavern (this can't be undone)</label>`,
         [
             { label: 'Cancel' },
             {
                 label: 'Remove', primary: true, danger: true, act: f => {
-                    const del = field(f, 'files').checked;
-                    const ids = new Set(imgs.map(i => i.id));
+                    const del = field(f, 'files').checked, ids = new Set(imgs.map(i => i.id));
                     c.imgs = c.imgs.filter(i => !ids.has(i.id));
-                    p.sel.clear(); if (!c.imgs.length) p.edit = false;
-                    save(); renderAll(c.id);
-                    if (del) Promise.all(imgs.map(i => deleteFile(i.path))).then(r => {
-                        const bad = r.filter(x => !x).length;
-                        bad ? toast('error', `${bad} file${bad > 1 ? 's' : ''} could not be deleted.`) : toast('success', `Deleted ${r.length} file${r.length > 1 ? 's' : ''}.`);
-                    });
+                    if (ids.has(c.cur)) c.cur = null;
+                    P.sel.clear(); if (!c.imgs.length) P.edit = false;
+                    save(); render(); pushScene();
+                    if (del) deleteFiles(imgs.map(i => i.path));
                 },
             },
         ]);
 }
-async function importFolder(p) {
-    const c = S.chars[p.cid];
+function deleteFiles(paths) {
+    Promise.all(paths.map(deleteFile)).then(r => {
+        const bad = r.filter(x => !x).length;
+        bad ? toast('error', `${plural(bad, 'file')} could not be deleted.`) : toast('success', `Deleted ${plural(r.length, 'file')}.`);
+    });
+}
+function bgForm(b) {
+    if (!b) return;
+    modal('Rename background', `<label>Location name<input class="text_pole" name="name" required value="${esc(b.name)}" autocomplete="off"></label><p class="ae-hint">The AI will pick backgrounds by this name later, so name it after the place (Beach, Gym, Library).</p>`, [
+        { label: 'Cancel' },
+        { label: 'Save', primary: true, act: f => { const n = field(f, 'name').value.trim(); if (!n) return false; b.name = n; P.bsel.clear(); save(); render(); } },
+    ]);
+}
+function removeBgForm() {
+    const list = S.bgs.filter(b => P.bsel.has(b.id));
+    modal(`Remove ${plural(list.length, 'background')}?`, `<label class="checkbox_label"><input type="checkbox" name="files"> Also delete the image files from SillyTavern (this can't be undone)</label>`, [
+        { label: 'Cancel' },
+        {
+            label: 'Remove', primary: true, danger: true, act: f => {
+                const del = field(f, 'files').checked;
+                S.bgs = S.bgs.filter(b => !P.bsel.has(b.id));
+                if (!S.bgs.some(b => b.id === S.scene.bg)) S.scene.bg = null;
+                P.bsel.clear(); if (!S.bgs.length) P.edit = false;
+                save(); render(); pushScene();
+                if (del) deleteFiles(list.map(b => b.path));
+            },
+        },
+    ]);
+}
+async function importFolder(c) {
     let files;
     try { files = await listFolder(c.folder); } catch (e) { console.error(e); toast('error', 'Could not read the gallery folder.'); return; }
-    const have = new Set(c.imgs.map(i => normPath(i.path)));
+    const have = new Set(c.imgs.map(i => i.path));
     const fresh = files.filter(f => !have.has(f));
     if (!fresh.length) { toast('info', `Every image in user/images/${c.folder} is already in Art Engine.`); return; }
-    const tags = currentTags(p, c);
-    modal(p, `Add ${fresh.length} image${fresh.length === 1 ? '' : 's'} from the gallery folder?`, `
+    const outfit = P.tab !== 'all' && P.tab !== 'none' ? P.tab : null;
+    modal(`Add ${plural(fresh.length, 'image')} from the gallery folder?`, `
         <p>Found in <b>user/images/${esc(c.folder)}</b> and not yet in Art Engine.</p>
-        <div class="ae-preview">${fresh.slice(0, 12).map(f => `<img src="${src(f)}" alt="" loading="lazy">`).join('')}${fresh.length > 12 ? `<span>+${fresh.length - 12}</span>` : ''}</div>
-        <p class="ae-hint">They'll be added ${esc(Object.keys(tags).length ? 'with the tags ' + tagText(tags) : 'without tags')}.</p>`,
+        <div class="ae-preview">${fresh.slice(0, 12).map(f => `<img src="${esc(abs(f))}" alt="" loading="lazy">`).join('')}${fresh.length > 12 ? `<span>+${fresh.length - 12}</span>` : ''}</div>
+        <p class="ae-hint">They'll go into ${esc(outfit ? outfitName(c, outfit) : 'Unsorted')}.</p>`,
         [
             { label: 'Cancel' },
             {
                 label: 'Add images', primary: true, act: () => {
-                    for (const f of fresh) c.imgs.push({ id: uid(), path: f, tags: { ...tags }, added: Date.now() });
-                    save(); renderAll(c.id);
-                    toast('success', `Added ${fresh.length} image${fresh.length === 1 ? '' : 's'}.`);
+                    const added = fresh.map(p => ({ id: uid(), path: p, outfit, look: {}, added: Date.now() }));
+                    c.imgs.push(...added); save(); render();
+                    Promise.all(added.map(measureImg)).then(() => {
+                        render(); pushScene();
+                        const sprites = added.filter(i => i.kind === 'sp');
+                        if (S.calOnImport && sprites.length) queueCal(sprites.map(i => [c.id, i.id]));
+                    });
+                    toast('success', `Added ${plural(added.length, 'image')}.`);
                 },
             },
         ]);
 }
+async function importBgFolder() {
+    let files;
+    try { files = await listFolder(BG_FOLDER); } catch { files = []; }
+    const have = new Set(S.bgs.map(b => b.path));
+    const fresh = files.filter(f => !have.has(f));
+    if (!fresh.length) { toast('info', `No new images in user/images/${BG_FOLDER}.`); return; }
+    for (const p of fresh) S.bgs.push({ id: uid(), path: p, name: niceName(p.split('/').pop()), horizon: null, added: Date.now() });
+    save(); render(); toast('success', `Added ${plural(fresh.length, 'background')}.`);
+}
+
+/* ---------- calibration: head, eyes, feet, facing ---------- */
+
+function queueCal(pairs) {
+    if (!P) openWindow();
+    P.calQ.push(...pairs);
+    if (!modalOpen()) nextCal();
+}
+function nextCal() {
+    const next = P?.calQ.shift();
+    if (next) openCal(...next);
+}
+async function openCal(cid, iid) {
+    const c = S.chars[cid], img = c?.imgs.find(i => i.id === iid);
+    if (!img) return nextCal();
+    const a = await analyze(abs(img.path));
+    if (!a || !P) return nextCal();
+    const D = { ...(img.cal?.top != null ? img.cal : guessCal(a)) };
+    const more = P.calQ.length;
+    const f = modal(`Calibrate: ${c.name}`, `
+        <p class="ae-hint">Drag the lines to the top of the head, the eyes and the soles of the feet. This sizes ${esc(c.name)} correctly next to other characters and the background.${more ? ` <b>${more} more after this.</b>` : ''}</p>
+        <div class="ae-cal"><div class="ae-calimg">
+            <img src="${esc(abs(img.path))}" alt="" draggable="false">
+            <div class="ae-ruler"></div>
+            <div class="ae-ln" data-l="top" tabindex="0" role="slider" aria-label="Top of head"><span>Top of head</span></div>
+            <div class="ae-ln" data-l="eyes" tabindex="0" role="slider" aria-label="Eyes"><span>Eyes</span></div>
+            <div class="ae-ln" data-l="feet" tabindex="0" role="slider" aria-label="Feet"><span>Feet</span></div>
+        </div></div>
+        <p class="ae-hint ae-calread"></p>
+        <label class="checkbox_label"><input type="checkbox" name="nofeet"${D.feet == null ? ' checked' : ''}> Feet aren't in this image</label>
+        <div class="ae-facing"><span>Facing</span>${['left', 'front', 'right'].map(v => `<label><input type="radio" name="facing" value="${v}"${(D.facing || 'front') === v ? ' checked' : ''}> ${v[0].toUpperCase() + v.slice(1)}</label>`).join('')}</div>
+        <label class="checkbox_label"><input type="checkbox" name="noflip"${D.noflip ? ' checked' : ''}> Never flip this image (text, a one-sided detail)</label>`,
+        [
+            { label: 'Skip', act: () => { setTimeout(nextCal); } },
+            {
+                label: more ? 'Save and next' : 'Save', primary: true, act: f => {
+                    img.cal = { top: D.top, eyes: D.eyes, feet: field(f, 'nofeet').checked ? null : D.feet, facing: f.querySelector('[name=facing]:checked')?.value || 'front', noflip: field(f, 'noflip').checked, ok: true };
+                    save(); setTimeout(() => { render(); pushScene(); nextCal(); });
+                },
+            },
+        ], { wide: true, noFocus: true, onEsc: () => { if (P) P.calQ = []; } });
+    const box = f.querySelector('.ae-calimg'), pic = box.querySelector('img');
+    const draw = () => {
+        const nofeet = field(f, 'nofeet').checked;
+        const set = (l, v) => { const e = box.querySelector(`.ae-ln[data-l=${l}]`); e.style.top = (v * 100) + '%'; e.setAttribute('aria-valuenow', Math.round(v * 100)); };
+        set('top', D.top); set('eyes', D.eyes);
+        box.querySelector('.ae-ln[data-l=feet]').style.display = nofeet ? 'none' : '';
+        if (!nofeet) set('feet', D.feet);
+        const head = Math.max(.005, 2 * (D.eyes - D.top));
+        let t = `<div class="ae-tick" style="top:${D.top * 100}%"><b>0</b></div>`;
+        for (let k = 1; k <= 10; k++) { const v = D.top + k * head; if (v > 1.001) break; t += `<div class="ae-tick${nofeet ? ' est' : ''}" style="top:${v * 100}%"><b>${k}</b></div>`; }
+        box.querySelector('.ae-ruler').innerHTML = t;
+        const R = f.querySelector('.ae-calread');
+        if (nofeet) {
+            const below = D.top + head * HEADS - 1;
+            R.innerHTML = below < 0
+                ? `Head is <b>${(head * 100).toFixed(1)}%</b> of the image, so at ${HEADS} heads tall the feet would land <b>inside</b> the image. Check the eye line, or untick "Feet aren't in this image".`
+                : `Head is <b>${(head * 100).toFixed(1)}%</b> of the image. Feet are estimated at ${HEADS} heads, <b>${(below * 100).toFixed(0)}%</b> of the image below the bottom edge. On stage this image stands closer to the camera so the cut edge stays out of frame.`;
+        } else {
+            const hd = (D.feet - D.top) / head;
+            const note = hd < 4.5 ? 'very stylized (chibi range)' : hd < 6.5 ? 'stylized proportions' : hd < 8.5 ? 'realistic adult proportions' : 'unusually long: check the eye line';
+            R.innerHTML = `Body is <b>${hd.toFixed(1)} heads</b> tall: ${note}. Realistic adults are about 7–8 heads.`;
+        }
+    };
+    const moveLine = (l, v) => {
+        v = clamp(v, 0, 1);
+        if (l === 'top') D.top = clamp(v, 0, D.eyes - .005);
+        else if (l === 'eyes') D.eyes = clamp(v, D.top + .005, (D.feet ?? 1) - .03);
+        else D.feet = clamp(v, D.eyes + .03, 1);
+        draw();
+    };
+    box.addEventListener('pointerdown', e => {
+        const ln = e.target.closest('.ae-ln'); if (!ln) return; e.preventDefault();
+        ln.setPointerCapture(e.pointerId);
+        const mv = ev => { const R = pic.getBoundingClientRect(); moveLine(ln.dataset.l, (ev.clientY - R.top) / R.height); };
+        const up = () => { ln.removeEventListener('pointermove', mv); ln.removeEventListener('pointerup', up); ln.removeEventListener('pointercancel', up); };
+        ln.addEventListener('pointermove', mv); ln.addEventListener('pointerup', up); ln.addEventListener('pointercancel', up);
+    });
+    box.addEventListener('keydown', e => {
+        const ln = e.target.closest('.ae-ln'); if (!ln || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return; e.preventDefault();
+        moveLine(ln.dataset.l, D[ln.dataset.l] + (e.key === 'ArrowUp' ? -1 : 1) * (e.shiftKey ? .02 : .003));
+    });
+    field(f, 'nofeet').addEventListener('change', e => {
+        if (e.target.checked) D.feet = null;
+        else { const head = 2 * (D.eyes - D.top); D.feet = clamp(D.top + head * HEADS, D.eyes + .05, .99); }
+        draw();
+    });
+    draw();
+}
 
 /* ---------- full-size view ---------- */
 
-function lightbox(p) {
-    const c = S.chars[p.cid], imgs = viewImages(p, c);
-    let n = p.idx;
+function lightbox(imgs, start, onClose) {
+    let n = start;
     const box = document.createElement('div');
-    box.className = 'ae-lightbox';
-    box.tabIndex = -1;
+    box.className = 'ae-lightbox'; box.tabIndex = -1;
     const draw = () => {
-        box.innerHTML = `<img src="${src(imgs[n].path)}" alt="">
-            <div class="ae-lbcap">${esc(tagText(imgs[n].tags))} · ${n + 1} / ${imgs.length}</div>
+        box.innerHTML = `<img src="${esc(abs(imgs[n].path))}" alt="">
+            <div class="ae-lbcap">${n + 1} / ${imgs.length}</div>
             <button class="ae-ib ae-lbx" data-x="close" title="Close (Esc)"><i class="fa-solid fa-xmark"></i></button>
             ${imgs.length > 1 ? '<button class="ae-nav prev" data-x="-1" title="Previous"><i class="fa-solid fa-chevron-left"></i></button><button class="ae-nav next" data-x="1" title="Next"><i class="fa-solid fa-chevron-right"></i></button>' : ''}`;
     };
     const go = d => { n = (n + d + imgs.length) % imgs.length; draw(); };
-    const close = () => { box.remove(); p.idx = n; render(p); };
+    const close = () => { box.remove(); onClose(n); };
     box.addEventListener('click', e => {
         const x = e.target.closest('[data-x]')?.dataset.x;
         if (x === 'close' || (!x && e.target === box)) close(); else if (x) go(+x);
@@ -677,43 +980,47 @@ function chatAvatars() {
     return ch?.avatar ? [ch.avatar] : [];
 }
 function onChatChanged() {
-    if (!S.autoOpen) return;
+    if (!S.followChat) return;
     const avatars = chatAvatars();
-    const want = charList().filter(c => c.avatar && avatars.includes(c.avatar)).map(c => c.id);
-    for (const p of [...panels]) if (p.auto && !want.includes(p.cid)) closePanel(p);
-    for (const id of want) if (!panels.some(p => p.cid === id)) openPanel(id, true);
-}
-/** Open from the menu: the current chat's linked character, else the last one used, else setup. */
-function openFromMenu() {
-    const avatars = chatAvatars();
-    const linked = charList().find(c => c.avatar && avatars.includes(c.avatar));
-    const id = linked?.id || (S.chars[S.last] ? S.last : charList()[0]?.id) || null;
-    const p = openPanel(id);
-    p.min = false; place(p);
+    const ids = charList().filter(c => c.avatar && avatars.includes(c.avatar)).map(c => c.id);
+    const same = ids.length === S.scene.cast.length && ids.every(id => S.scene.cast.includes(id));
+    if (!same) { S.scene.cast = ids; S.scene.pos = {}; S.scene.flip = {}; if (P && !ids.includes(P.ssel)) P.ssel = null; save(); }
+    if (ids.length && S.autoOpen && !P && !popOpen()) openWindow('stage');
+    else { if (P?.view === 'stage') render(); pushScene(); }
 }
 
 /* ---------- settings UI ---------- */
 
 function addUi() {
     $('#extensionsMenu').append(`<div id="ae_menu" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="Open Art Engine"><div class="fa-solid fa-palette extensionsMenuExtensionButton"></div>Art Engine</div>`);
-    $('#ae_menu').on('click', openFromMenu);
+    $('#ae_menu').on('click', () => openWindow());
     $('#extensions_settings2').append(`
     <div class="inline-drawer" id="ae_settings">
         <div class="inline-drawer-toggle inline-drawer-header"><b>Art Engine</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
         <div class="inline-drawer-content">
-            <label class="checkbox_label"><input type="checkbox" id="ae_autoopen"> Open linked characters' galleries when their chat opens</label>
+            <label class="checkbox_label"><input type="checkbox" id="ae_follow"> Put linked characters on the stage when their chat opens</label>
+            <label class="checkbox_label"><input type="checkbox" id="ae_autoopen"> Open the Art Engine window when that happens (unless the stage is popped out)</label>
+            <label class="checkbox_label"><input type="checkbox" id="ae_calimp"> Calibrate transparent images when they're added</label>
+            <label>Background blur: <span id="ae_blurv"></span><input type="range" id="ae_blur" min="0" max="12" step="1"></label>
             <div class="flex-container">
                 <div class="menu_button" id="ae_open"><i class="fa-solid fa-palette"></i> Open Art Engine</div>
-                <div class="menu_button" id="ae_resetpos">Reset panel positions</div>
+                <div class="menu_button" id="ae_pop"><i class="fa-solid fa-up-right-from-square"></i> Pop out the stage</div>
+                <div class="menu_button" id="ae_resetpos">Reset window position</div>
             </div>
         </div>
     </div>`);
-    $('#ae_autoopen').prop('checked', S.autoOpen).on('change', e => { S.autoOpen = e.target.checked; save(); if (S.autoOpen) onChatChanged(); });
-    $('#ae_open').on('click', openFromMenu);
+    $('#ae_follow').prop('checked', S.followChat).on('change', e => { S.followChat = e.target.checked; save(); if (S.followChat) onChatChanged(); });
+    $('#ae_autoopen').prop('checked', S.autoOpen).on('change', e => { S.autoOpen = e.target.checked; save(); });
+    $('#ae_calimp').prop('checked', S.calOnImport).on('change', e => { S.calOnImport = e.target.checked; save(); });
+    const blur = () => $('#ae_blurv').text(`${S.scene.blur}px`);
+    $('#ae_blur').val(S.scene.blur).on('input', e => { S.scene.blur = +e.target.value; blur(); save(); pushScene(); });
+    blur();
+    $('#ae_open').on('click', () => openWindow());
+    $('#ae_pop').on('click', popOut);
     $('#ae_resetpos').on('click', () => {
-        S.layout = {}; save();
-        panels.forEach((p, n) => { Object.assign(p, { w: 420, h: 600, x: innerWidth - 444 - n * 30, y: 70 + n * 30, locked: false, min: false }); place(p); render(p); });
-        toast('info', 'Panel positions reset.');
+        S.layout = null; save();
+        if (P) { Object.assign(P, { w: 640, h: 600, x: innerWidth - 664, y: 60, locked: false, min: false }); place(); render(); }
+        toast('info', 'Window position reset.');
     });
 }
 
@@ -723,5 +1030,5 @@ jQuery(async () => {
     const { eventSource, eventTypes } = ctx();
     eventSource.on(eventTypes.CHAT_CHANGED, onChatChanged);
     eventSource.on(eventTypes.GROUP_UPDATED, onChatChanged);
-    addEventListener('resize', () => panels.forEach(place));
+    addEventListener('resize', () => P && place());
 });
