@@ -132,7 +132,7 @@ const CSS = `
 .aes[data-motion=on] .aes-bg{scale:calc(1.03 + .015*var(--aes-m));--d:calc(.45%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
 .aes[data-motion=on] .aes-layer{--d:calc(1.1%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
 .aes[data-motion=on] .aes-cam.settle{animation:aes-settle 2.8s cubic-bezier(.2,.6,.3,1)}
-.aes-cam{translate:var(--lean,0) 0;transition:translate 1.6s cubic-bezier(.3,.1,.3,1)}
+.aes-cam{translate:var(--lean,0) 0;transition:translate 1.6s cubic-bezier(.3,.1,.3,1),transform 2.6s cubic-bezier(.45,.05,.25,1)}
 @keyframes aes-talk{0%,100%{translate:0 0}20%{translate:0 -.5%}35%{translate:0 .1%}55%{translate:0 -.35%}70%{translate:0 0}85%{translate:0 -.25%}}
 .aes[data-motion=on] .aes-sp.talk .aes-fig{animation:aes-talk 1.15s ease-in-out infinite}
 @keyframes aes-leave{to{opacity:0;translate:var(--to,0) 0}}
@@ -226,6 +226,24 @@ export class Stage {
         const sp = sc.focus !== false && this.items.length > 1 ? this.items.find(it => it.key === sc.speaker) : null;
         const m = { off: 0, subtle: 1, lively: 1.8 }[sc.motion ?? 'subtle'] ?? 1;
         root.querySelector('.aes-cam').style.setProperty('--lean', sp && m ? (clamp((50 - sp.x) * .04, -1, 1) * Math.min(m, 1.4)).toFixed(2) + '%' : '0%');
+    }
+    /** Camera direction. 'close' frames one or two characters from just above the head to the thighs, as tight as
+        fits; anything else is the full stage. While a character is selected or the horizon is shown it stays wide. */
+    frameShot() {
+        const cam = this.$('.aes-cam'), items = this.items, n = items.length;
+        const close = this.scene.shot === 'close' && (this.scene.motion ?? 'subtle') !== 'off' && (n === 1 || n === 2) && this.scene.sel == null && !this.hzOn;
+        let z = 1, tx = 0, ty = 0;
+        if (close) {
+            const bx = items.map(it => this.box(it));
+            const top = Math.min(...bx.map(b => b.y0)) - .06, cut = Math.max(...bx.map(b => b.y0 + (b.y1 - b.y0) * .55));
+            const x0 = Math.min(...bx.map(b => b.x0)), x1 = Math.max(...bx.map(b => b.x1));
+            z = clamp(Math.min(1 / Math.max(.1, cut - top), 1 / Math.max(.1, (x1 - x0) * .9)), 1, 1.7);
+            const ox = .5, oy = .85; // .aes-cam's transform-origin
+            // centre them and keep the heads near the top, without ever showing past the edge of the picture
+            tx = clamp(.5 - ox - z * ((x0 + x1) / 2 - ox), -(z - 1) * (1 - ox), (z - 1) * ox);
+            ty = clamp(-oy - z * (top - oy), -(z - 1) * (1 - oy), (z - 1) * oy);
+        }
+        cam.style.transform = z > 1.05 ? `translate(${(tx * 100).toFixed(2)}%,${(ty * 100).toFixed(2)}%) scale(${z.toFixed(3)})` : 'translate(0%,0%) scale(1)';
     }
     cover() {
         const { W, H } = this.size(), ar = this.bgA?.ar || 16 / 9;
@@ -460,6 +478,7 @@ export class Stage {
         this.items.forEach((it, i) => this.applyItem(it, i));
         this.drawHz();
         this.drawLight();
+        this.frameShot();
     }
     applyItem(it, i) {
         const el = this.root.querySelectorAll('.aes-sp')[i]; if (!el) return;
@@ -509,7 +528,7 @@ export class Stage {
     }
 
     /* horizon marker (panel only) */
-    showHorizon(on) { this.hzOn = on; this.drawHz(); }
+    showHorizon(on) { this.hzOn = on; this.drawHz(); this.frameShot(); }
     drawHz() {
         const hz = this.$('.aes-hz'), real = this.bgHorizon();
         this.root.classList.toggle('showhz', !!this.hzOn && !!this.bgA && !this.full);
@@ -550,14 +569,16 @@ export class Stage {
             if (!el) { this.opt.onSelect?.(null); return; }
             const it = this.items[+el.dataset.i]; if (!it) return;
             this.opt.onSelect?.(it.key);
-            const R = this.root.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, ox = it.x, of = it.f;
-            let moved = false;
+            const R = this.root.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+            let moved = false, px = sx, py = sy, rx = it.x, rf = it.f;
             el.setPointerCapture(e.pointerId); el.classList.add('drag');
             const mv = ev => {
-                const dx = (ev.clientX - sx) / R.width * 100, dy = -(ev.clientY - sy) / R.height;
                 if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
                 moved = true;
-                it.x = clamp(ox + dx, -30, 130); it.f = Math.min(of + dy, this.hz - .06); it.pos = { x: it.x, f: it.f };
+                // step by step, because the camera may still be pulling back while the drag starts
+                const k = layer.getBoundingClientRect().width / layer.offsetWidth || 1;
+                rx += (ev.clientX - px) / (R.width * k) * 100; rf -= (ev.clientY - py) / (R.height * k); px = ev.clientX; py = ev.clientY;
+                it.x = clamp(rx, -30, 130); it.f = Math.min(rf, this.hz - .06); it.pos = { x: it.x, f: it.f };
                 this.place(it); this.face(); this.items.forEach((x, j) => this.applyItem(x, j));
                 el.classList.remove('join');
             };

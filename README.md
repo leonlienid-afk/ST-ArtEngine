@@ -23,6 +23,7 @@ Open it from the extensions (wand) menu → **Art Engine**. It floats over Silly
 - **Auto-match:** light and color are matched to the part of the background behind each character. Haze lifts their shadows to the scene's, a rim light comes from the brightest part of the background, and grain, edge softening and a ground shadow are added. The background is blurred (4px by default) so characters stay the focus.
 - **Life and depth:** characters breathe and shift their weight, each on their own rhythm. The camera drifts slowly, moving the background less than the characters for a parallax sense of depth, and it settles in when the location changes. Newcomers walk in from the nearer side, and outfit changes dissolve. Set **Motion** to Off, Subtle or Lively under Extensions → Art Engine. Your system's reduce-motion setting is respected.
 - **Talking and leaning in:** while a reply streams in, its character moves gently as if speaking, and the camera leans a little toward whoever is talking. Characters who leave the stage walk out toward the nearer edge.
+- **Camera direction:** a new place or a new arrival gets a wide shot. Once one or two characters are in conversation, the camera moves in, and it pulls back when others join. It stays wide while a character is selected for adjusting. Turn it off with **Camera moves in for conversations**; it also needs Motion on.
 - **Light:** a soft glow comes from the brightest spot in the background, ground shadows fall away from that light, and a character dragged further back turns slightly hazier and softer. A film finish (vignette and fine grain) ties the picture together. The glow and the finish strength are in settings.
 - **Close-ups in the pop-out:** scroll to zoom in toward the mouse, up to 4×, and move the mouse to look around. Leaving the window, Esc or 0 springs back to the full shot.
 - **Speaker focus:** whoever spoke last steps forward a touch and the others dim a little. In group chats, the focus moves as soon as the next member is picked to reply. It can be turned off in settings.
@@ -55,7 +56,8 @@ No prompt editing needed: Art Engine adds its own short instruction listing the 
 
 The scene is sticky:
 - Names that don't match anything are ignored. Close misspellings and first names are matched.
-- Repeating the same outfit keeps the image already shown.
+- Repeating the same outfit keeps the image already shown. When the place changes or a character arrives, their image rotates to another one of the same outfit, the one shown longest ago, so all your art gets used. A pinned outfit keeps its image.
+- Every chat keeps its own background, cast, outfits, placement and pins. A chat you open for the first time starts with default outfits, and the AI picks what fits.
 - Each pick is saved with its message and swipe, so swiping, deleting messages or reopening a chat brings back the matching scene.
 
 ### Narrator cards and open casts
