@@ -4,12 +4,14 @@
 // Images are uploaded to SillyTavern's user images folder; only metadata lives in settings.
 
 import { Stage, analyze, guessCal, isSprite, HEADS, DEFAULT_HEIGHT } from './engine.js';
+import { toBeats, domText } from './vn.js';
 
 const MODULE = 'art_engine';
 const BG_FOLDER = 'ArtEngine_Backgrounds';
 const DEFAULTS = {
     v: 2, autoOpen: true, followChat: true, calOnImport: true, openCast: true,
     ai: { on: true, mode: 'tag', depth: 1 },
+    vn: { on: true, linesOnly: false },
     chars: {}, bgs: [],
     scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, lockCast: false, motion: 'subtle', focus: true, bloom: true, finish: 50, camera: true },
     layout: null, view: 'stage', gid: null,
@@ -66,6 +68,7 @@ function loadSettings() {
     S = all[MODULE] = Object.assign(structuredClone(DEFAULTS), old);
     S.scene = Object.assign(structuredClone(DEFAULTS.scene), old.scene || {});
     S.ai = Object.assign(structuredClone(DEFAULTS.ai), old.ai || {});
+    S.vn = Object.assign(structuredClone(DEFAULTS.vn), old.vn || {});
     if ((old.v || 1) < 2) {
         // v1 had location/outfit/mood tags and category tabs. Only outfits are kept.
         for (const c of Object.values(S.chars)) {
@@ -130,7 +133,7 @@ function buildScene() {
         cast.push({ key: cid, url: abs(img.path), height: c.height || DEFAULT_HEIGHT, cal: img.cal || null, look: img.look || {}, pos: S.scene.pos[cid] || null, flip: S.scene.flip[cid] ?? null });
     }
     return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast, motion: S.scene.motion || 'subtle', focus: S.scene.focus !== false, speaker, talking,
-        bloom: S.scene.bloom !== false, finish: S.scene.finish ?? 50, shot: S.scene.camera !== false ? shot : 'wide' };
+        bloom: S.scene.bloom !== false, finish: S.scene.finish ?? 50, shot: S.scene.camera !== false ? shot : 'wide', camera: S.scene.camera !== false };
 }
 
 /* ---------- who's speaking (for speaker focus) ---------- */
@@ -209,6 +212,38 @@ function startTalking(text) {
     speaker = talking = who; pushScene();
 }
 function stopTalking() { drafted = draftedAvatar = null; if (talking) { talking = null; pushScene(); } }
+
+/* ---------- visual novel mode: the latest reply, as beats for the pop-out ---------- */
+
+/** Reads the message as drawn in the chat, so regex scripts, macros and hidden parts are already dealt with.
+    While a reply streams in, only its finished paragraphs are sent. */
+function vnMessage(live) {
+    if (!S.vn.on) return { type: 'vn', on: false };
+    const c = ctx(), chat = c.chat || [];
+    let i = chat.length - 1; while (i >= 0 && (!chat[i] || chat[i].is_user || chat[i].is_system)) i--;
+    const m = chat[i], el = i >= 0 && document.querySelector(`#chat .mes[mesid="${i}"] .mes_text`);
+    const out = { type: 'vn', on: true, live: !!live, key: `${c.chatId}|${i}|${m?.swipe_id ?? 0}`, beats: [] };
+    if (!el) return out;
+    let text = domText(el).replace(TAG_RE, '');
+    if (live) text = text.slice(0, text.lastIndexOf('\n') + 1);
+    // the card behind this reply: its own character speaks by default, a narrator doesn't
+    const cards = chatAvatars().map(stChar).filter(Boolean);
+    const card = m.original_avatar ? stChar(m.original_avatar) : c.groupId ? c.characters.find(x => x.name === m.name) : cards[0];
+    const linked = linkedTo(card?.avatar), first = (card?.name || '').split(/\s+/)[0];
+    const people = [...charList().map(x => ({ id: x.id, name: x.name })), { id: null, name: c.name1 }, ...cards.filter(x => !linkedTo(x.avatar)).map(x => ({ id: null, name: x.name }))];
+    const def = linked ? { id: linked.id, name: linked.name }
+        : first.length >= 3 && new RegExp(`(?<!\\p{L})${reEsc(first)}(?!\\p{L})`, 'u').test(text) ? { id: null, name: card.name } : null;
+    const beats = toBeats(text, { people, def, user: c.name1 }), lines = beats.filter(b => b.k === 'say');
+    out.beats = S.vn.linesOnly && (lines.length || live) ? lines : beats;
+    return out;
+}
+let vnQ = 0, vnAt = 0;
+function pushVn() { clearTimeout(vnQ); vnQ = setTimeout(() => bc.postMessage(vnMessage(false)), 60); }
+function streamVn() {
+    if (!S.vn.on || genType === 'quiet' || genType === 'impersonate' || Date.now() - vnAt < 250 || !popOpen()) return;
+    vnAt = Date.now(); bc.postMessage(vnMessage(true));
+}
+
 let pushQ = 0;
 function pushScene() {
     cancelAnimationFrame(pushQ);
@@ -220,7 +255,7 @@ function pushScene() {
 }
 bc.onmessage = e => {
     const m = e.data || {};
-    if (m.type === 'hello') { popSeen = Date.now(); bc.postMessage({ type: 'scene', scene: buildScene() }); renderPopBtn(); }
+    if (m.type === 'hello') { popSeen = Date.now(); bc.postMessage({ type: 'scene', scene: buildScene() }); bc.postMessage(vnMessage(false)); renderPopBtn(); }
     if (m.type === 'here') { const was = popOpen(); popSeen = Date.now(); if (!was) renderPopBtn(); }
     if (m.type === 'bye') { popSeen = 0; popWin = null; setTimeout(renderPopBtn, 100); }
 };
@@ -1369,6 +1404,9 @@ function addUi() {
             <label class="checkbox_label"><input type="checkbox" id="ae_bloom"> Glow from bright lights in the background</label>
             <label>Film finish (vignette and grain): <span id="ae_finv"></span><input type="range" id="ae_fin" min="0" max="100" step="5"></label>
             <hr>
+            <label class="checkbox_label" title="Click, Space or the right arrow goes on; the left arrow goes back; A plays by itself; H hides the text."><input type="checkbox" id="ae_vn"> Visual novel mode: show replies in a text box on the popped-out stage</label>
+            <label class="checkbox_label"><input type="checkbox" id="ae_vnlines"> Only show spoken lines, skip the narration</label>
+            <hr>
             <label class="checkbox_label"><input type="checkbox" id="ae_ai"> Let the AI pick the background and outfits</label>
             <label for="ae_aimode">How the AI picks</label>
             <select id="ae_aimode" class="text_pole">
@@ -1399,6 +1437,8 @@ function addUi() {
     const fin = () => $('#ae_finv').text(S.scene.finish ? S.scene.finish + '%' : 'off');
     $('#ae_fin').val(S.scene.finish ?? 50).on('input', e => { S.scene.finish = +e.target.value; fin(); save(); pushScene(); });
     fin();
+    $('#ae_vnlines').prop('checked', S.vn.linesOnly).prop('disabled', !S.vn.on).on('change', e => { S.vn.linesOnly = e.target.checked; save(); pushVn(); });
+    $('#ae_vn').prop('checked', S.vn.on).on('change', e => { S.vn.on = e.target.checked; $('#ae_vnlines').prop('disabled', !S.vn.on); save(); pushVn(); });
     const aiHint = () => {
         $('#ae_aihint').text(S.ai.mode === 'tag'
             ? 'The AI ends each reply with a short [scene: …] line. Art Engine reads it and removes it, so you never see it. No extra requests. (While a reply streams, the line may flash briefly.)'
@@ -1449,6 +1489,9 @@ jQuery(async () => {
         setSpeaker(drafted);
     });
     eventSource.on(eventTypes.STREAM_TOKEN_RECEIVED, startTalking);
+    // visual novel mode
+    eventSource.on(eventTypes.STREAM_TOKEN_RECEIVED, streamVn);
+    for (const ev of ['CHAT_CHANGED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_UPDATED', 'GENERATION_ENDED', 'GENERATION_STOPPED']) if (eventTypes[ev]) eventSource.on(eventTypes[ev], pushVn);
     for (const ev of ['GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED']) eventSource.on(eventTypes[ev], stopTalking);
     // in a group, one member finishing hands over to the next: stop talking when their message lands
     eventSource.on(eventTypes.MESSAGE_RECEIVED, stopTalking);

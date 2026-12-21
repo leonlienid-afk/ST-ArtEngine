@@ -16,14 +16,27 @@
     #back { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font: 14px system-ui, sans-serif; color: #fff; background: #000c; border: 1px solid #fff3; padding: 8px 16px; border-radius: 999px; z-index: 1000; cursor: pointer; }
     #back b { color: #ffd27a; }
     #stage { transform-origin: 0 0; will-change: transform; }
-    #zoom { position: fixed; left: 14px; bottom: 14px; font: 600 13px system-ui, sans-serif; color: #fffc; background: #000a; padding: 5px 12px; border-radius: 999px; z-index: 1000; opacity: 0; transition: opacity .4s; pointer-events: none; }
+    #zoom { position: fixed; left: 14px; top: 14px; font: 600 13px system-ui, sans-serif; color: #fffc; background: #000a; padding: 5px 12px; border-radius: 999px; z-index: 1000; opacity: 0; transition: opacity .4s; pointer-events: none; }
     #zoom.on { opacity: 1; }
+    #vn { position: fixed; left: 50%; bottom: 3.5vh; transform: translateX(-50%); width: min(92vw, 1100px); box-sizing: border-box; min-height: calc(3 * 1.5em + 44px); padding: 22px 30px; font: 400 clamp(16px, 1.55vw, 26px)/1.5 Georgia, 'Times New Roman', serif; color: #fff; background: linear-gradient(#0d0f16d9, #0a0b10ee); border: 1px solid #ffffff26; border-radius: 14px; box-shadow: 0 10px 40px #0009; z-index: 900; cursor: pointer; user-select: none; transition: opacity .3s; }
+    #vn[hidden], #vntools[hidden] { display: none; }
+    #vn.cap { color: #ffffffd9; font-style: italic; }
+    #vn .soft { color: #ffffffa6; font-style: italic; }
+    #vnname { position: absolute; left: 24px; top: 0; transform: translateY(-55%); font: 600 .82em system-ui, sans-serif; font-style: normal; background: #2a2f45; border: 1px solid #ffffff3d; border-radius: 8px; padding: 4px 14px; }
+    #vnname:empty { display: none; }
+    #vntext { white-space: pre-wrap; max-height: 34vh; overflow: auto; }
+    #vntext .rest { visibility: hidden; }
+    #vnpos { position: absolute; right: 18px; bottom: 7px; font: 12px system-ui, sans-serif; font-style: normal; color: #ffffff80; }
+    #vnpos.more::after { content: ' ▼'; }
+    #vntools { display: contents; }
+    #bar button[aria-pressed=true] { background: #35509c; }
 </style>
 </head>
 <body>
 <div id="stage"></div>
-<div id="bar"><button id="fs" title="Fullscreen (F or double-click). F11 gives a fullscreen that stays put. Scroll to zoom in where the mouse is; move the mouse to look around; Esc or 0 resets.">Fullscreen</button></div>
+<div id="bar"><span id="vntools" hidden><button id="vnback" title="Back (Left arrow)">Back</button><button id="vnauto" aria-pressed="false" title="Go on by itself (A)">Auto</button><button id="vnhide" aria-pressed="false" title="Hide or show the text box (H)">Hide text</button></span><button id="fs" title="Fullscreen (F or double-click). F11 gives a fullscreen that stays put. Scroll to zoom in where the mouse is; move the mouse to look around; Esc or 0 resets.">Fullscreen</button></div>
 <button id="back" hidden>Fullscreen ended. <b>Click to go back</b> · tip: press F11 for fullscreen that stays</button>
+<div id="vn" hidden><div id="vnname"></div><div id="vntext" aria-live="polite"></div><div id="vnpos"></div></div>
 <div id="zoom"></div>
 <div id="status">Waiting for SillyTavern… keep its tab open.</div>
 <script type="module" src="stage.js"></script>

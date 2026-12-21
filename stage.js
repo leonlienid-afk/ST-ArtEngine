@@ -5,11 +5,12 @@ import { Stage } from './engine.js';
 const stage = new Stage(document.getElementById('stage'), { emptyText: 'Nothing on stage yet. Pick a background or open a chat with a linked character.' });
 const status = document.getElementById('status');
 const bc = new BroadcastChannel('art_engine');
-let last = 0;
+let last = 0, base = null;
 
 bc.onmessage = e => {
     const m = e.data || {};
-    if (m.type === 'scene') { last = Date.now(); status.hidden = true; stage.set(m.scene); }
+    if (m.type === 'scene') { last = Date.now(); status.hidden = true; base = m.scene; show(); }
+    if (m.type === 'vn') setVn(m);
     if (m.type === 'ping') { last = Date.now(); status.hidden = true; bc.postMessage({ type: 'here' }); }
 };
 // say hello now and whenever the SillyTavern tab may have reloaded, so it sends the current scene
@@ -35,8 +36,8 @@ document.addEventListener('fullscreenchange', () => {
     wantFs = false; leaving = false;
 });
 back.addEventListener('click', e => { e.stopPropagation(); enterFs(); });
-document.getElementById('fs').addEventListener('click', fs);
-addEventListener('dblclick', fs);
+document.getElementById('fs').addEventListener('click', e => { e.currentTarget.blur(); fs(); });
+addEventListener('dblclick', () => { if (!vn.on) fs(); }); // in visual novel mode, clicks turn the page
 addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') fs(); });
 
 /* ---------- zoom and pan ----------
@@ -74,3 +75,91 @@ document.documentElement.addEventListener('mouseleave', reset);
 addEventListener('blur', reset);
 addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === '0') reset(); });
 addEventListener('resize', kick);
+
+/* ---------- visual novel mode ----------
+   SillyTavern sends the latest reply as beats; this window keeps its own place in it. While a line is up,
+   its speaker is the one highlighted, talking and framed, instead of whoever spoke last in the reply. */
+const $ = id => document.getElementById(id);
+const box = $('vn'), still = matchMedia('(prefers-reduced-motion: reduce)');
+const vn = { on: false, key: null, beats: [], i: 0, n: 0, live: false, timer: 0, auto: false, hidden: false };
+const CPS = 55; // letters typed per second
+const lenOf = b => b.runs.reduce((n, r) => n + r.t.length + 1, 0);
+const typing = () => { const b = vn.beats[vn.i]; return !!b && vn.n < lenOf(b); };
+
+/** The scene as sent, or as the current beat calls for. */
+function show() {
+    if (!base) return;
+    const b = vn.on && vn.beats[vn.i];
+    if (!b) { stage.set(base); return; }
+    const line = b.k === 'say';
+    // captions keep the shot they follow, so the camera isn't going in and out all the time
+    const opened = vn.beats.slice(0, vn.i + 1).some(x => x.k === 'say');
+    stage.set({ ...base, speaker: line ? b.who : null, talking: line && typing() ? b.who : null, shot: base.camera && opened ? 'close' : 'wide' });
+}
+function setVn(m) {
+    const was = vn.beats, same = m.key === vn.key && m.on === vn.on;
+    vn.on = !!m.on; vn.live = !!m.live; vn.beats = vn.on ? m.beats || [] : [];
+    // the same reply growing or being touched up keeps the place; anything else starts from its first beat
+    const keeps = same && was[0] && vn.beats[0] && was[0].runs[0].t === vn.beats[0].runs[0].t;
+    vn.key = m.key;
+    if (!keeps) { vn.i = 0; vn.n = 0; }
+    else if (vn.i >= vn.beats.length) { vn.i = vn.beats.length - 1; vn.n = lenOf(vn.beats[vn.i]); }
+    $('vntools').hidden = !vn.on;
+    draw(); show(); tick();
+}
+function draw() {
+    const b = vn.beats[vn.i];
+    box.hidden = !vn.on || !b || vn.hidden; if (!b) return;
+    box.classList.toggle('cap', b.k === 'cap');
+    $('vnname').textContent = b.name;
+    const t = $('vntext'); t.textContent = '';
+    let left = vn.n;
+    for (const r of b.runs) {
+        // the untyped rest is laid out but invisible, so lines don't jump while typing
+        for (const [txt, rest] of [[r.t.slice(0, left), false], [r.t.slice(Math.max(0, left)), true]]) {
+            if (!txt) continue;
+            const s = document.createElement('span'); s.textContent = txt;
+            s.className = (b.k === 'say' && !r.q ? 'soft' : '') + (rest ? ' rest' : ''); t.append(s);
+        }
+        t.append(' '); left = Math.max(0, left - r.t.length - 1);
+    }
+    $('vnpos').textContent = `${vn.i + 1} / ${vn.beats.length}${vn.live ? '…' : ''}`;
+    $('vnpos').classList.toggle('more', !typing() && vn.i < vn.beats.length - 1);
+}
+/** Types the current beat, then (on Auto) waits long enough to read it and goes on. */
+function tick() {
+    clearTimeout(vn.timer);
+    const b = vn.beats[vn.i]; if (!vn.on || !b) return;
+    if (typing()) {
+        const t0 = performance.now(), n0 = vn.n, len = lenOf(b), instant = still.matches || base?.motion === 'off';
+        const step = () => {
+            vn.n = instant ? len : Math.min(len, n0 + Math.ceil((performance.now() - t0) / 1000 * CPS));
+            draw();
+            if (typing()) vn.timer = setTimeout(step, 33); else { show(); tick(); }
+        };
+        step(); return;
+    }
+    if (vn.auto && !vn.hidden && vn.i < vn.beats.length - 1) vn.timer = setTimeout(next, 900 + lenOf(b) * 32);
+}
+function go(i, done) { vn.i = i; vn.n = done ? lenOf(vn.beats[i]) : 0; draw(); show(); tick(); }
+function next() {
+    if (!vn.on || !vn.beats.length) return;
+    if (vn.hidden) { hide(); return; }
+    if (typing()) { vn.n = lenOf(vn.beats[vn.i]); draw(); show(); tick(); return; } // first click finishes the line
+    if (vn.i < vn.beats.length - 1) go(vn.i + 1);
+}
+const prev = () => { if (vn.on && vn.i > 0) go(vn.i - 1, true); };
+const press = (id, on) => $(id).setAttribute('aria-pressed', on);
+function hide() { if (!vn.on) return; vn.hidden = !vn.hidden; press('vnhide', vn.hidden); draw(); tick(); }
+function auto() { if (!vn.on) return; vn.auto = !vn.auto; press('vnauto', vn.auto); try { localStorage.setItem('ae_vnauto', vn.auto ? '1' : ''); } catch { /* not kept */ } tick(); }
+try { vn.auto = !!localStorage.getItem('ae_vnauto'); press('vnauto', vn.auto); } catch { /* not kept */ }
+for (const [id, fn] of [['vnback', prev], ['vnauto', auto], ['vnhide', hide]]) $(id).addEventListener('click', e => { e.currentTarget.blur(); fn(); });
+addEventListener('click', e => { if (!e.target.closest('button')) next(); });
+addEventListener('keydown', e => {
+    if (!vn.on || e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key.toLowerCase(), onButton = e.target.closest?.('button');
+    if ((k === ' ' || k === 'enter') && !onButton || k === 'arrowright') { e.preventDefault(); if (!e.repeat) next(); }
+    else if (k === 'arrowleft') prev();
+    else if (k === 'a') auto();
+    else if (k === 'h') hide();
+});

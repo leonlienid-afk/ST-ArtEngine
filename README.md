@@ -47,6 +47,18 @@ In SillyTavern, open **Extensions → Install extension** and paste:
 https://github.com/leonlienid-afk/ST-ArtEngine
 ```
 
+## Visual novel mode
+
+The popped-out stage shows each reply in a text box, one beat at a time. Narration appears as captions. Spoken lines get a name plate, and that character is highlighted and framed while you read. The wording is never changed, and no extra AI requests are made.
+
+- **Go on:** click, Space or the right arrow. The first press finishes a line that's still typing.
+- **Go back:** the left arrow, within the current reply.
+- **Auto (A)** goes on by itself. **Hide text (H)** clears the view of the art.
+- Double-click doesn't toggle fullscreen in this mode; use F, F11 or the button.
+- Turn it on or off, or show only the spoken lines, under **Extensions → Art Engine**.
+
+Who's speaking is worked out from the text, so a line with no name nearby can sometimes get the wrong name.
+
 ## The AI picks the scene
 
 No prompt editing needed: Art Engine adds its own short instruction listing the backgrounds and the outfits of the characters on stage. It only does this when there's something to choose: at least two backgrounds, or a character with at least two outfits that have images. Turn it off, or switch how it works, under **Extensions → Art Engine**. **Show what the AI is told** shows the exact instruction.
