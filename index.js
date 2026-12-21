@@ -8,10 +8,10 @@ import { Stage, analyze, guessCal, isSprite, HEADS, DEFAULT_HEIGHT } from './eng
 const MODULE = 'art_engine';
 const BG_FOLDER = 'ArtEngine_Backgrounds';
 const DEFAULTS = {
-    v: 2, autoOpen: true, followChat: true, calOnImport: true,
+    v: 2, autoOpen: true, followChat: true, calOnImport: true, openCast: true,
     ai: { on: true, mode: 'tag', depth: 1 },
     chars: {}, bgs: [],
-    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, motion: 'subtle', focus: true, bloom: true, finish: 50 },
+    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, lockCast: false, motion: 'subtle', focus: true, bloom: true, finish: 50 },
     layout: null, view: 'stage', gid: null,
 };
 const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' };
@@ -119,7 +119,37 @@ let speaker = null, talking = null;
 function charForMessage(m) {
     const c = ctx();
     const avatar = m.original_avatar || (!c.groupId && c.characterId != null ? c.characters[c.characterId]?.avatar : c.characters.find(ch => ch.name === m.name)?.avatar);
-    return charList().find(x => x.avatar && x.avatar === avatar) || charList().find(x => x.name === m.name) || null;
+    const linked = linkedTo(avatar) || charList().find(x => x.name === m.name);
+    if (linked) return linked;
+    // a narrator plays several characters: work out who spoke from the text
+    return avatar && openCast() ? speakerFromText(m.mes) : null;
+}
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Who speaks last in a narrated passage: the on-stage character named in the last paragraph with
+    dialogue (or written as "Name: ..."), else the one named most. Only first and full names count,
+    so a shared surname doesn't confuse sisters. */
+function speakerFromText(text) {
+    const cast = S.scene.cast.map(id => S.chars[id]).filter(Boolean);
+    if (!cast.length || !text) return null;
+    const pats = cast.map(c => {
+        const first = c.name.split(/\s+/)[0], names = [c.name, ...(first.length >= 3 && first !== c.name ? [first] : [])];
+        return { c, re: new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(reEsc).join('|')})(?![\\p{L}\\p{N}])`, 'giu') };
+    });
+    const firstNamed = para => {
+        let best = null, at = Infinity;
+        for (const { c, re } of pats) { re.lastIndex = 0; const m = re.exec(para); if (m && m.index < at) { at = m.index; best = c; } }
+        return best;
+    };
+    const paras = String(text).replace(TAG_RE, '').split(/\n+/).filter(p => p.trim());
+    for (let i = paras.length - 1; i >= 0; i--) {
+        if (!/["“”«»「」]/.test(paras[i]) && !/^\s*[*_]*[\p{L} .'-]{2,40}[*_]*\s*:/u.test(paras[i])) continue;
+        // the speaker is named in the narration around the quote, not inside it ("Fleur," Apolline said)
+        const outside = paras[i].replace(/"[^"]*"|“[^”]*”|«[^»]*»|「[^」]*」/g, ' ');
+        const who = firstNamed(outside) || firstNamed(paras[i]); if (who) return who;
+    }
+    let best = null, n = 0;
+    for (const { c, re } of pats) { const k = (String(text).match(re) || []).length; if (k > n) { n = k; best = c; } }
+    return best;
 }
 /** The last character who spoke; a user message doesn't clear it. */
 function updateSpeaker() {
@@ -135,14 +165,19 @@ function updateSpeaker() {
 function setSpeaker(id) { if (id && id !== speaker) { speaker = id; pushScene(); } }
 /** While a reply streams in, its character moves as if talking. */
 let drafted = null;
-function startTalking() {
-    if (talking) return;
-    const c = ctx(), who = drafted || (!c.groupId && c.characterId != null
-        ? charList().find(x => x.avatar && x.avatar === c.characters[c.characterId]?.avatar)?.id : null);
-    if (!who) return;
+let draftedAvatar = null, talkCheck = 0;
+function startTalking(text) {
+    // a linked card's character talks; a narrator's talker follows the text as it streams in
+    const now = Date.now();
+    if (talking && now - talkCheck < 400) return;
+    talkCheck = now;
+    const c = ctx();
+    const avatar = c.groupId ? draftedAvatar : c.characters[c.characterId]?.avatar;
+    const who = drafted || linkedTo(avatar)?.id || (avatar && openCast() ? speakerFromText(typeof text === 'string' ? text : '')?.id : null);
+    if (!who || who === talking) return;
     speaker = talking = who; pushScene();
 }
-function stopTalking() { drafted = null; if (talking) { talking = null; pushScene(); } }
+function stopTalking() { drafted = draftedAvatar = null; if (talking) { talking = null; pushScene(); } }
 let pushQ = 0;
 function pushScene() {
     cancelAnimationFrame(pushQ);
@@ -328,6 +363,7 @@ function stageView() {
         <label class="ae-field" title="Background"><i class="fa-solid fa-mountain-sun"></i><select class="text_pole" data-a="setbg" aria-label="Background"><option value="">No background</option>${S.bgs.map(b => `<option value="${esc(b.id)}"${b.id === S.scene.bg ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
         ${S.ai.on ? `<button class="ae-ib${S.scene.lockBg ? ' on' : ''}" data-a="lockbg" title="${S.scene.lockBg ? 'Background pinned: the AI won\'t change it. Click to let it.' : 'The AI may change the background. Click to pin it.'}"><i class="fa-solid fa-thumbtack${S.scene.lockBg ? '' : '-slash'}"></i></button>` : ''}
         <span class="ae-cast">${cast.map(id => `<span class="ae-castchip${P.ssel === id ? ' on' : ''}" data-a="pick" data-id="${esc(id)}" title="Select ${esc(S.chars[id].name)}">${esc(S.chars[id].name)}<button class="ae-x" data-a="uncast" data-id="${esc(id)}" title="Take ${esc(S.chars[id].name)} off the stage" aria-label="Take ${esc(S.chars[id].name)} off the stage"><i class="fa-solid fa-xmark"></i></button></span>`).join('')}
+        ${S.ai.on && openCast() ? `<button class="ae-ib${S.scene.lockCast ? ' on' : ''}" data-a="lockcast" title="${S.scene.lockCast ? 'Cast pinned: the AI won\'t bring characters in or take them off. Click to let it.' : 'The AI chooses who is on stage in this chat. Click to pin the cast.'}"><i class="fa-solid fa-users${S.scene.lockCast ? '' : '-slash'}"></i></button>` : ''}
         ${off.length ? `<select class="text_pole ae-addcast" data-a="addcast" aria-label="Put a character on the stage"><option value="">+ Character</option>${off.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}</span>
         <span class="ae-sp"></span>
         <button class="ae-ib${P.hzOn ? ' on' : ''}" data-a="hz" title="Show and drag the horizon (eye level) for this background" ${S.scene.bg ? '' : 'disabled'}><i class="fa-solid fa-ruler-horizontal"></i></button>
@@ -696,6 +732,7 @@ function onClick(e) {
         case 'flip': if (sel) { const it = P.stage.items.find(i => i.key === sel.id); S.scene.flip[sel.id] = !it?.flipped; save(); pushScene(); } break;
         case 'calsel': if (sel) queueCal([[sel.id, currentImg(sel).id]]); break;
         case 'lockbg': S.scene.lockBg = !S.scene.lockBg; save(); render(); break;
+        case 'lockcast': S.scene.lockCast = !S.scene.lockCast; save(); render(); break;
         case 'lockoutfit': if (sel) { S.scene.lockOutfit[sel.id] = !S.scene.lockOutfit[sel.id]; if (!S.scene.lockOutfit[sel.id]) delete S.scene.lockOutfit[sel.id]; save(); updateDrawer(true); } break;
         case 'imgprev': if (sel) cycleImg(sel, -1); break;
         case 'imgnext': if (sel) cycleImg(sel, 1); break;
@@ -1024,27 +1061,41 @@ const TAG_RE = /\[\s*scene\s*:([^\]\n]*)\]/gi;
 function aiOptions() {
     const curBg = S.bgs.find(b => b.id === S.scene.bg);
     const bgs = S.scene.lockBg || !S.bgs.length || (S.bgs.length === 1 && curBg) ? [] : S.bgs;
-    const chars = S.scene.cast.map(id => S.chars[id]).filter(c => c && !S.scene.lockOutfit[c.id])
-        .map(c => ({ c, outfits: c.outfits.filter(o => c.imgs.some(i => i.outfit === o.id)) }))
-        .filter(x => x.outfits.length > 1);
-    return { bgs, chars, curBg };
+    // open cast: who's present is a choice too, from everyone not fixed to the chat
+    const fixed = fixedIds();
+    const pool = openCast() && !S.scene.lockCast ? roster().filter(c => !fixed.includes(c.id)) : [];
+    const people = [...new Set([...S.scene.cast, ...pool.map(c => c.id)])].map(id => S.chars[id]).filter(Boolean);
+    const outfitsOf = c => S.scene.lockOutfit[c.id] ? [] : c.outfits.filter(o => c.imgs.some(i => i.outfit === o.id));
+    const chars = people.map(c => ({ c, outfits: outfitsOf(c) })).filter(x => x.outfits.length > 1);
+    return { bgs, chars, curBg, pool, people, outfitsOf };
 }
 function aiInstruction(forCall) {
-    const { bgs, chars, curBg } = aiOptions();
-    if (!bgs.length && !chars.length) return '';
+    const { bgs, chars, curBg, pool, outfitsOf } = aiOptions();
+    const open = pool.length > 0;
+    if (!bgs.length && !chars.length && !open) return '';
     const lines = ['[Scene art: an image of the scene is shown next to the chat.]'];
     if (bgs.length) lines.push(`Available backgrounds (locations): ${bgs.map(b => b.name).join(', ')}.`);
-    for (const { c, outfits } of chars) lines.push(`${c.name}'s outfits: ${outfits.map(o => o.name).join(', ')}.`);
+    const curOutfit = c => c.outfits.find(x => x.id === currentImg(c)?.outfit)?.name;
+    const onStage = S.scene.cast.map(id => S.chars[id]).filter(Boolean);
+    if (open) {
+        // characters the art can show; the AI says who is present
+        const fixed = fixedIds();
+        lines.push(`Characters the art can show: ${pool.map(c => { const o = outfitsOf(c); return o.length > 1 ? `${c.name} (outfits: ${o.map(x => x.name).join(', ')})` : c.name; }).join('; ')}.`);
+        for (const { c, outfits } of chars) if (fixed.includes(c.id)) lines.push(`${c.name}'s outfits: ${outfits.map(o => o.name).join(', ')}.`);
+    } else for (const { c, outfits } of chars) lines.push(`${c.name}'s outfits: ${outfits.map(o => o.name).join(', ')}.`);
     const cur = [
         bgs.length && curBg ? `background ${curBg.name}` : '',
-        ...chars.map(({ c }) => { const o = c.outfits.find(x => x.id === currentImg(c)?.outfit); return o ? `${c.name}: ${o.name}` : ''; }),
+        open ? `present: ${onStage.length ? onStage.map(c => c.name).join(', ') : 'none of them'}` : '',
+        ...chars.filter(({ c }) => S.scene.cast.includes(c.id)).map(({ c }) => curOutfit(c) ? `${c.name}: ${curOutfit(c)}` : ''),
     ].filter(Boolean);
     if (cur.length) lines.push(`Currently shown: ${cur.join('; ')}.`);
-    const fmt = `[scene: ${[bgs.length ? '<background>' : '', ...chars.map(({ c }) => `${c.name}: <outfit>`)].filter(Boolean).join(' | ')}]`;
+    const fmt = open
+        ? `[scene: ${[bgs.length ? '<background>' : '', 'cast: <names of those listed characters present in the scene, comma-separated, or none>', chars.length ? '<Name>: <outfit> for each present character who has outfits' : ''].filter(Boolean).join(' | ')}]`
+        : `[scene: ${[bgs.length ? '<background>' : '', ...chars.map(({ c }) => `${c.name}: <outfit>`)].filter(Boolean).join(' | ')}]`;
     lines.push(forCall
         ? `Based on the story so far, especially the latest message, reply with only this one line and nothing else:\n${fmt}`
         : `At the very end of your reply, on a line of its own, add:\n${fmt}\nThat line is hidden from the reader. Never mention it or the scene art otherwise.`);
-    lines.push('Use only the names listed above. Keep the current choices unless the story has clearly moved to another place or a character has clearly changed clothes.');
+    lines.push(`Use only the names listed above. Keep the current choices unless the story has clearly moved to another place,${open ? ' someone has clearly arrived or left,' : ''} or a character has clearly changed clothes.`);
     return lines.join('\n');
 }
 function setInjection(on) {
@@ -1076,26 +1127,44 @@ function bestMatch(name, list, key) {
     }
     return hit || null;
 }
+/** A character by full name, else by first name (so "Apoline" still finds Apolline Delacour). */
+const personMatch = (n, list) => bestMatch(n, list, x => x.name) || bestMatch(n, list, x => x.name.split(/\s+/)[0]);
 function parseTag(text) {
     let m, last = null;
     TAG_RE.lastIndex = 0;
     while ((m = TAG_RE.exec(String(text ?? '')))) last = m[1];
     if (last == null) return null;
     const pick = { bg: null, outfits: {} };
-    const cast = S.scene.cast.map(id => S.chars[id]).filter(Boolean);
+    const open = openCast();
+    const cast = open ? [...new Set([...S.scene.cast.map(id => S.chars[id]).filter(Boolean), ...roster()])] : S.scene.cast.map(id => S.chars[id]).filter(Boolean);
     for (const part of last.split(/[|;]/)) {
         const p = part.trim(); if (!p) continue;
         const i = p.indexOf(':');
         const who = i < 0 ? '' : p.slice(0, i).trim(), what = i < 0 ? p : p.slice(i + 1).trim();
+        if (/^(cast|present|characters|people|who)$/i.test(who)) {
+            if (!open) continue;
+            pick.cast = /^(none|nobody|no one|-|)$/i.test(what) ? [] : [...new Set(what.split(/\s*(?:,|&|\band\b)\s*/i)
+                .map(n => personMatch(n, cast)?.id).filter(Boolean))];
+            continue;
+        }
         if (!who || /^(background|location|place|bg|scene)$/i.test(who)) { const b = bestMatch(what, S.bgs, x => x.name); if (b) pick.bg = b.id; continue; }
-        const c = bestMatch(who, cast, x => x.name);
+        const c = personMatch(who, cast);
         const o = c && bestMatch(what, c.outfits, x => x.name);
         if (o) pick.outfits[c.id] = o.id;
     }
-    return pick.bg || Object.keys(pick.outfits).length ? pick : null;
+    return pick.bg || pick.cast || Object.keys(pick.outfits).length ? pick : null;
 }
 function applyPick(pick) {
     let changed = false;
+    if (Array.isArray(pick.cast) && openCast() && !S.scene.lockCast) {
+        // fixed characters stay; the rest follow the pick, keeping the order of those who stay
+        const fixed = fixedIds(), want = new Set([...fixed, ...pick.cast.filter(id => S.chars[id])]);
+        const next = [...S.scene.cast.filter(id => want.has(id)), ...[...want].filter(id => !S.scene.cast.includes(id))];
+        if (next.length !== S.scene.cast.length || next.some((id, i) => id !== S.scene.cast[i])) {
+            for (const id of S.scene.cast) if (!want.has(id)) { delete S.scene.pos[id]; delete S.scene.flip[id]; }
+            S.scene.cast = next; if (P && !next.includes(P.ssel)) P.ssel = null; changed = true;
+        }
+    }
     if (pick.bg && !S.scene.lockBg && pick.bg !== S.scene.bg && S.bgs.some(b => b.id === pick.bg)) { S.scene.bg = pick.bg; S.scene.pos = {}; changed = true; }
     for (const [cid, oid] of Object.entries(pick.outfits || {})) {
         const c = S.chars[cid];
@@ -1108,6 +1177,7 @@ function applyPick(pick) {
 }
 function storePick(msg, pick) {
     const rec = { bg: pick.bg, outfits: pick.outfits };
+    if (Array.isArray(pick.cast)) rec.cast = pick.cast;
     msg.extra ||= {}; msg.extra.art_engine = rec;
     const si = msg.swipe_info?.[msg.swipe_id];
     if (si && typeof si === 'object') { si.extra ||= {}; si.extra.art_engine = structuredClone(rec); }
@@ -1119,6 +1189,7 @@ function restoreFromChat() {
     for (let i = chat.length - 1; i >= 0; i--) {
         const r = chat[i]?.extra?.art_engine; if (!r) continue;
         if (!pick.bg && r.bg) pick.bg = r.bg;
+        if (!pick.cast && Array.isArray(r.cast)) pick.cast = r.cast;
         for (const [k, v] of Object.entries(r.outfits || {})) if (!(k in pick.outfits)) pick.outfits[k] = v;
     }
     applyPick(pick);
@@ -1171,13 +1242,25 @@ function chatAvatars() {
     const ch = c.characterId != null ? c.characters[c.characterId] : null;
     return ch?.avatar ? [ch.avatar] : [];
 }
+const linkedTo = avatar => avatar ? charList().find(x => x.avatar === avatar) || null : null;
+/** Characters whose card is in this chat: always on stage. */
+const fixedIds = () => { const av = chatAvatars(); return charList().filter(c => c.avatar && av.includes(c.avatar)).map(c => c.id); };
+/** Open cast: the chat has a card with no Art Engine character linked to it (a narrator, or a card you
+    never set up), so any of your characters can appear and the AI decides who's present. */
+function openCast() {
+    if (!S.openCast) return false;
+    const av = chatAvatars();
+    return av.length > 0 && av.some(a => !linkedTo(a));
+}
+/** Characters an open cast can draw on: anyone with a cut-out image. */
+const roster = () => charList().filter(c => c.imgs.some(i => i.kind !== 'full'));
 function onChatChanged() {
-    if (!S.followChat) return;
-    const avatars = chatAvatars();
-    const ids = charList().filter(c => c.avatar && avatars.includes(c.avatar)).map(c => c.id);
+    if (!S.followChat) { restoreFromChat(); return; }
+    const ids = fixedIds();
     const same = ids.length === S.scene.cast.length && ids.every(id => S.scene.cast.includes(id));
     if (!same) { S.scene.cast = ids; S.scene.pos = {}; S.scene.flip = {}; if (P && !ids.includes(P.ssel)) P.ssel = null; save(); }
-    if (ids.length && S.autoOpen && !P && !popOpen()) openWindow('stage');
+    restoreFromChat(); // brings back who the AI last put on stage in this chat
+    if (S.scene.cast.length && S.autoOpen && !P && !popOpen()) openWindow('stage');
     else { if (P?.view === 'stage') render(); pushScene(); }
 }
 
@@ -1191,6 +1274,7 @@ function addUi() {
         <div class="inline-drawer-toggle inline-drawer-header"><b>Art Engine</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
         <div class="inline-drawer-content">
             <label class="checkbox_label"><input type="checkbox" id="ae_follow"> Put linked characters on the stage when their chat opens</label>
+            <label class="checkbox_label" title="For narrator cards and any card with no Art Engine character linked to it. Linked characters in the same chat always stay on stage."><input type="checkbox" id="ae_open"> Cards with no linked character: the AI can bring in any of your characters</label>
             <label class="checkbox_label"><input type="checkbox" id="ae_autoopen"> Open the Art Engine window when that happens (unless the stage is popped out)</label>
             <label class="checkbox_label"><input type="checkbox" id="ae_calimp"> Calibrate transparent images when they're added</label>
             <label>Background blur: <span id="ae_blurv"></span><input type="range" id="ae_blur" min="0" max="12" step="1"></label>
@@ -1216,6 +1300,7 @@ function addUi() {
             </div>
         </div>
     </div>`);
+    $('#ae_open').prop('checked', S.openCast).on('change', e => { S.openCast = e.target.checked; save(); onChatChanged(); });
     $('#ae_follow').prop('checked', S.followChat).on('change', e => { S.followChat = e.target.checked; save(); if (S.followChat) onChatChanged(); });
     $('#ae_autoopen').prop('checked', S.autoOpen).on('change', e => { S.autoOpen = e.target.checked; save(); });
     $('#ae_calimp').prop('checked', S.calOnImport).on('change', e => { S.calOnImport = e.target.checked; save(); });
@@ -1256,7 +1341,7 @@ jQuery(async () => {
     loadSettings();
     addUi();
     const { eventSource, eventTypes } = ctx();
-    eventSource.on(eventTypes.CHAT_CHANGED, () => { onChatChanged(); restoreFromChat(); });
+    eventSource.on(eventTypes.CHAT_CHANGED, onChatChanged);
     eventSource.on(eventTypes.GROUP_UPDATED, onChatChanged);
     // the AI picks the scene
     eventSource.on(eventTypes.GENERATION_STARTED, (type, _opt, dryRun) => setInjection(!dryRun && type !== 'quiet' && type !== 'impersonate'));
@@ -1268,8 +1353,8 @@ jQuery(async () => {
     for (const ev of ['CHAT_CHANGED', 'MESSAGE_RECEIVED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED']) eventSource.on(eventTypes[ev], () => setTimeout(updateSpeaker));
     // in a group, focus moves to the member about to reply as soon as they're picked
     eventSource.on(eventTypes.GROUP_MEMBER_DRAFTED, chId => {
-        const avatar = ctx().characters[chId]?.avatar;
-        drafted = charList().find(x => x.avatar && x.avatar === avatar)?.id || null;
+        const avatar = draftedAvatar = ctx().characters[chId]?.avatar || null;
+        drafted = linkedTo(avatar)?.id || null;
         setSpeaker(drafted);
     });
     eventSource.on(eventTypes.STREAM_TOKEN_RECEIVED, startTalking);

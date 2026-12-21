@@ -58,4 +58,13 @@ The scene is sticky:
 - Repeating the same outfit keeps the image already shown.
 - Each pick is saved with its message and swipe, so swiping, deleting messages or reopening a chat brings back the matching scene.
 
+### Narrator cards and open casts
+
+Some cards play many characters, like a narrator or a world card. When a chat's card has no Art Engine character linked to it, the chat gets an **open cast**: any of your characters with cut-out art can appear, and the AI decides who's present. Your art for Fleur works in a Hogwarts narrator chat with no extra setup. The tag gains a cast part, like `[scene: Beach | cast: Fleur, Gabrielle | Fleur: Swimsuit]`.
+
+- Characters walk on and off as the story brings them in, and stay until someone clearly arrives or leaves.
+- In a group chat with a narrator, linked members always stay on stage and the narrator can bring others in.
+- The highlight goes to whoever is speaking in the narrator's text: the character named alongside the last spoken line, not one named inside it. A line written as `Name: …` counts too.
+- To keep the current cast, use the people pin on the stage. To turn open casts off, untick **Cards with no linked character** in settings.
+
 To stop the AI changing something, pin it: use the pin button next to the background on the stage, or next to a character's outfit in their adjust panel.
