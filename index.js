@@ -11,7 +11,7 @@ const DEFAULTS = {
     v: 2, autoOpen: true, followChat: true, calOnImport: true,
     ai: { on: true, mode: 'tag', depth: 1 },
     chars: {}, bgs: [],
-    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {} },
+    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, motion: 'subtle', focus: true },
     layout: null, view: 'stage', gid: null,
 };
 const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' };
@@ -108,8 +108,30 @@ function buildScene() {
         if (!img) continue;
         cast.push({ key: cid, url: abs(img.path), height: c.height || DEFAULT_HEIGHT, cal: img.cal || null, look: img.look || {}, pos: S.scene.pos[cid] || null, flip: S.scene.flip[cid] ?? null });
     }
-    return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast };
+    return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast, motion: S.scene.motion || 'subtle', focus: S.scene.focus !== false, speaker };
 }
+
+/* ---------- who's speaking (for speaker focus) ---------- */
+
+let speaker = null;
+/** The Art Engine character behind a chat message, by card avatar (group messages record it) or by name. */
+function charForMessage(m) {
+    const c = ctx();
+    const avatar = m.original_avatar || (!c.groupId && c.characterId != null ? c.characters[c.characterId]?.avatar : c.characters.find(ch => ch.name === m.name)?.avatar);
+    return charList().find(x => x.avatar && x.avatar === avatar) || charList().find(x => x.name === m.name) || null;
+}
+/** The last character who spoke; a user message doesn't clear it. */
+function updateSpeaker() {
+    const chat = ctx().chat || [];
+    let who = null;
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        who = charForMessage(m)?.id || null; break;
+    }
+    if (who !== speaker) { speaker = who; pushScene(); }
+}
+function setSpeaker(id) { if (id && id !== speaker) { speaker = id; pushScene(); } }
 let pushQ = 0;
 function pushScene() {
     cancelAnimationFrame(pushQ);
@@ -1161,6 +1183,9 @@ function addUi() {
             <label class="checkbox_label"><input type="checkbox" id="ae_autoopen"> Open the Art Engine window when that happens (unless the stage is popped out)</label>
             <label class="checkbox_label"><input type="checkbox" id="ae_calimp"> Calibrate transparent images when they're added</label>
             <label>Background blur: <span id="ae_blurv"></span><input type="range" id="ae_blur" min="0" max="12" step="1"></label>
+            <label for="ae_motion">Motion (breathing, sway, camera drift, entrances)</label>
+            <select id="ae_motion" class="text_pole"><option value="off">Off</option><option value="subtle">Subtle</option><option value="lively">Lively</option></select>
+            <label class="checkbox_label"><input type="checkbox" id="ae_focus"> Highlight who's speaking (the others dim a little)</label>
             <hr>
             <label class="checkbox_label"><input type="checkbox" id="ae_ai"> Let the AI pick the background and outfits</label>
             <label for="ae_aimode">How the AI picks</label>
@@ -1184,6 +1209,8 @@ function addUi() {
     const blur = () => $('#ae_blurv').text(`${S.scene.blur}px`);
     $('#ae_blur').val(S.scene.blur).on('input', e => { S.scene.blur = +e.target.value; blur(); save(); pushScene(); });
     blur();
+    $('#ae_motion').val(S.scene.motion || 'subtle').on('change', e => { S.scene.motion = e.target.value; save(); pushScene(); });
+    $('#ae_focus').prop('checked', S.scene.focus !== false).on('change', e => { S.scene.focus = e.target.checked; save(); pushScene(); });
     const aiHint = () => {
         $('#ae_aihint').text(S.ai.mode === 'tag'
             ? 'The AI ends each reply with a short [scene: …] line. Art Engine reads it and removes it, so you never see it. No extra requests. (While a reply streams, the line may flash briefly.)'
@@ -1220,5 +1247,12 @@ jQuery(async () => {
     eventSource.on(eventTypes.GENERATION_ENDED, onGenerationEnded);
     eventSource.on(eventTypes.MESSAGE_SWIPED, restoreFromChat);
     eventSource.on(eventTypes.MESSAGE_DELETED, restoreFromChat);
+    // speaker focus
+    for (const ev of ['CHAT_CHANGED', 'MESSAGE_RECEIVED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED']) eventSource.on(eventTypes[ev], () => setTimeout(updateSpeaker));
+    // in a group, focus moves to the member about to reply as soon as they're picked
+    eventSource.on(eventTypes.GROUP_MEMBER_DRAFTED, chId => {
+        const avatar = ctx().characters[chId]?.avatar;
+        setSpeaker(charList().find(x => x.avatar && x.avatar === avatar)?.id);
+    });
     addEventListener('resize', () => P && place());
 });

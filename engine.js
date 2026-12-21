@@ -96,8 +96,8 @@ const CSS = `
 .aes-bg img.on{opacity:1}
 .aes-bg.blurred img{transform:scale(1.04)}
 .aes-layer{position:absolute;inset:0}
-.aes-sp{position:absolute;transform:translateX(-50%);transition:left .45s,bottom .45s,height .45s}
-.aes-sp.drag{transition:none}
+.aes-sp{position:absolute;transform:translateX(-50%)}
+.aes-sp.drag{transition:scale .6s,filter .6s}
 .aes.interactive .aes-sp{cursor:grab}
 .aes.interactive .aes-sp.drag{cursor:grabbing}
 .aes-fig{position:relative;height:100%}
@@ -106,13 +106,33 @@ const CSS = `
 .aes-sp.on .aes-fig{outline:2px dashed var(--aes-acc,#e0a060);outline-offset:4px}
 .aes-full{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
 .aes.full .aes-full{display:block}
-.aes.full .aes-bg,.aes.full .aes-layer{display:none}
+.aes.full .aes-cam{display:none}
 .aes-hz{position:absolute;left:0;right:0;height:22px;transform:translateY(-50%);cursor:ns-resize;z-index:900;display:none;touch-action:none;outline:none}
 .aes-hz::before{content:'';position:absolute;left:0;right:0;top:10px;border-top:2px dashed #5ec8ff}
 .aes-hz:focus-visible::before{border-top-width:4px}
 .aes-hz span{position:absolute;left:10px;top:-14px;background:#5ec8ff;color:#06121c;font:600 12px sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap}
 .aes-hz.unset::before{opacity:.5}
 .aes.showhz .aes-hz{display:block}
+.aes-cam{position:absolute;inset:0;transform-origin:50% 85%}
+.aes-sp{transform-origin:50% 100%;transition:left .45s,bottom .45s,height .45s,scale .6s ease,filter .6s ease}
+.aes-sp.dim{filter:brightness(.8) saturate(.85)}
+.aes-sp.spk{scale:1.025;filter:brightness(1.05)}
+.aes-ghost{position:absolute;transform:translateX(-50%);pointer-events:none;animation:aes-out .7s ease forwards}
+.aes-ghost .aes-fig{height:100%}.aes-ghost img{height:100%;width:auto;display:block}
+@keyframes aes-out{to{opacity:0}}
+@keyframes aes-in{from{opacity:0}}
+@keyframes aes-join{from{opacity:0;translate:var(--from,0) 0}}
+@keyframes aes-breath{0%,100%{scale:1 1}50%{scale:calc(1 - .003*var(--aes-m)) calc(1 + .011*var(--aes-m))}}
+@keyframes aes-sway{0%,100%{rotate:calc(-.3deg*var(--aes-m))}50%{rotate:calc(.3deg*var(--aes-m))}}
+@keyframes aes-drift{from{translate:calc(-1*var(--d)) 0}to{translate:var(--d) 0}}
+@keyframes aes-settle{from{scale:1.06}to{scale:1}}
+.aes-sp.fadein .aes-fig{animation:aes-in .7s ease}
+.aes-sp.join{animation:aes-join .9s cubic-bezier(.2,.7,.3,1)}
+.aes[data-motion=on] .aes-fig img{transform-origin:50% var(--feet,100%);animation:aes-breath var(--bd,4.4s) ease-in-out var(--bdl,0s) infinite,aes-sway var(--sd,8s) ease-in-out var(--sdl,0s) infinite}
+.aes[data-motion=on] .aes-bg{scale:1.03;--d:calc(.45%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
+.aes[data-motion=on] .aes-layer{--d:calc(1.1%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
+.aes[data-motion=on] .aes-cam.settle{animation:aes-settle 2.8s cubic-bezier(.2,.6,.3,1)}
+@media (prefers-reduced-motion:reduce){.aes .aes-fig img,.aes .aes-bg,.aes .aes-layer,.aes .aes-cam,.aes-sp{animation:none!important}}
 .aes-msg[hidden]{display:none}
 .aes-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:#fff9;font:15px sans-serif;pointer-events:none}
 `;
@@ -136,7 +156,7 @@ export class Stage {
         this.items = []; this.bgA = null; this.hz = .9; this.front = 0; this.bgUrl = null; this.full = null;
         root.classList.add('aes');
         root.classList.toggle('interactive', !!opt.interactive);
-        root.innerHTML = `<div class="aes-bg"><img alt=""><img alt=""></div><div class="aes-layer"></div><img class="aes-full" alt="">
+        root.innerHTML = `<div class="aes-cam"><div class="aes-bg"><img alt=""><img alt=""></div><div class="aes-layer"></div></div><img class="aes-full" alt="">
             <div class="aes-hz" tabindex="0" role="slider" aria-label="Horizon (eye level)"><span></span></div><div class="aes-msg" hidden></div>
             <svg class="aes-fx" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>`;
         this.$ = s => root.querySelector(s);
@@ -318,7 +338,12 @@ export class Stage {
             this.bgUrl = bgUrl;
             const cur = imgs[this.front], next = imgs[1 - this.front];
             if (bgUrl) {
-                next.onload = () => { if (this.bgUrl !== bgUrl) return; next.classList.add('on'); cur.classList.remove('on'); this.front = 1 - this.front; };
+                next.onload = () => {
+                    if (this.bgUrl !== bgUrl) return;
+                    next.classList.add('on'); cur.classList.remove('on'); this.front = 1 - this.front;
+                    // the camera settles into a new location
+                    const cam = this.$('.aes-cam'); cam.classList.remove('settle'); void cam.offsetWidth; cam.classList.add('settle');
+                };
                 next.src = bgUrl;
             } else imgs.forEach(i => i.classList.remove('on'));
         }
@@ -332,9 +357,41 @@ export class Stage {
         const msg = this.$('.aes-msg');
         msg.hidden = !!(bgUrl || this.items.length || this.full);
         msg.textContent = this.opt.emptyText || 'Nothing on stage yet';
+        // motion: off, subtle (1) or lively (1.8)
+        const m = { off: 0, subtle: 1, lively: 1.8 }[sc.motion ?? 'subtle'] ?? 1;
+        root.dataset.motion = m ? 'on' : 'off';
+        root.style.setProperty('--aes-m', m);
         if (rebuild) {
-            const p = `aes${this.id}_`;
-            this.$('.aes-layer').innerHTML = this.items.map((it, z) => `<div class="aes-sp" data-key="${esc(it.key)}" style="z-index:${z + 1}"><div class="aes-sh"></div><div class="aes-fig"><img src="${esc(it.url)}" alt="" draggable="false"></div></div>`).join('');
+            const p = `aes${this.id}_`, layer = this.$('.aes-layer');
+            // what was on stage before: to slide newcomers in and dissolve changed images
+            const before = new Map([...layer.querySelectorAll('.aes-sp')].map(e => [e.dataset.key, e]));
+            const first = !this.drawn; this.drawn = true;
+            layer.innerHTML = this.items.map((it, z) => `<div class="aes-sp" data-key="${esc(it.key)}" data-i="${z}" style="z-index:${z + 1}"><div class="aes-sh"></div><div class="aes-fig"><img src="${esc(it.url)}" alt="" draggable="false"></div></div>`).join('');
+            const { W: lw } = this.size();
+            this.items.forEach((it, i) => {
+                const el = layer.querySelectorAll('.aes-sp')[i], old = before.get(it.key);
+                // each character breathes and sways on their own rhythm
+                const h = [...it.key].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+                const img = el.querySelector('img');
+                img.style.setProperty('--bd', (3.9 + (h % 100) / 100 * 1.2).toFixed(2) + 's');
+                img.style.setProperty('--bdl', -((h >> 3) % 40) / 10 + 's');
+                img.style.setProperty('--sd', (7 + ((h >> 5) % 100) / 100 * 3).toFixed(2) + 's');
+                img.style.setProperty('--sdl', -((h >> 7) % 60) / 10 + 's');
+                img.style.setProperty('--feet', ((it.cal.feet ?? 1) * 100).toFixed(1) + '%');
+                if (first || !m) return;
+                if (!old) {
+                    // a newcomer walks in from the nearer side
+                    el.style.setProperty('--from', (it.x < 50 ? -1 : 1) * Math.round(lw * .12) + 'px');
+                    el.classList.add('join');
+                } else if (old.querySelector('img').getAttribute('src') !== it.url) {
+                    // a different image (outfit change): dissolve from the old one
+                    const g = old.cloneNode(true);
+                    g.className = 'aes-ghost'; g.removeAttribute('data-i');
+                    g.querySelector('img').style.filter = old.querySelector('img').style.filter.replace(/url\([^)]*\)\s*/, '');
+                    layer.prepend(g); setTimeout(() => g.remove(), 750);
+                    el.classList.add('fadein');
+                }
+            });
             /* One filter per character, all inside the figure's own outline:
                grade (colour/light/haze) -> inner rim light on the lit side -> grain -> softened alpha edge */
             this.$('.aes-fx').innerHTML = this.items.map((it, i) => `<filter id="${p}${i}" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">
@@ -361,6 +418,11 @@ export class Stage {
         const b = this.bgA, fid = `aes${this.id}_${i}`;
         el.style.left = it.x + '%'; el.style.bottom = it.y + '%'; el.style.height = it.h + '%';
         el.classList.toggle('on', this.scene.sel != null && it.key === this.scene.sel);
+        // speaker focus: whoever spoke last steps forward a touch, the others dim a little
+        const sp = this.scene.focus !== false && this.items.length > 1 && this.items.some(x => x.key === this.scene.speaker) ? this.scene.speaker : null;
+        el.classList.toggle('spk', sp != null && it.key === sp);
+        el.classList.toggle('dim', sp != null && it.key !== sp);
+        el.style.zIndex = sp != null && it.key === sp ? 50 : i + 1;
         el.querySelector('.aes-fig').style.transform = it.flipped ? 'scaleX(-1)' : '';
         const G = this.grade(it), f = this.root.querySelector('#' + fid);
         if (f) {
@@ -431,7 +493,7 @@ export class Stage {
         layer.addEventListener('pointerdown', e => {
             const el = e.target.closest('.aes-sp');
             if (!el) { this.opt.onSelect?.(null); return; }
-            const i = [...layer.children].indexOf(el), it = this.items[i]; if (!it) return;
+            const it = this.items[+el.dataset.i]; if (!it) return;
             this.opt.onSelect?.(it.key);
             const R = this.root.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, ox = it.x, of = it.f;
             let moved = false;
@@ -442,6 +504,7 @@ export class Stage {
                 moved = true;
                 it.x = clamp(ox + dx, -30, 130); it.f = Math.min(of + dy, this.hz - .06); it.pos = { x: it.x, f: it.f };
                 this.place(it); this.face(); this.items.forEach((x, j) => this.applyItem(x, j));
+                el.classList.remove('join');
             };
             const up = () => {
                 el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);

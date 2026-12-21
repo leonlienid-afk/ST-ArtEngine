@@ -21,6 +21,8 @@ Open it from the extensions (wand) menu → **Art Engine**. It floats over Silly
 - **Calibration:** when you add a transparent image, you mark the top of the head, the eyes and the feet (or "feet aren't in this image"), and which way the character faces. Art Engine uses that to size characters by real height with an eye-level camera. Cropped images stand closer to the camera so the cut edge stays out of frame.
 - **Layout:** a lone character stands off-center, away from the light. Groups spread out and scale down as more join. Characters turn to face each other.
 - **Auto-match:** light and color are matched to the part of the background behind each character. Haze lifts their shadows to the scene's, a rim light comes from the brightest part of the background, and grain, edge softening and a ground shadow are added. The background is blurred (4px by default) so characters stay the focus.
+- **Life and depth:** characters breathe and shift their weight, each on their own rhythm. The camera drifts slowly, moving the background less than the characters for a parallax sense of depth, and it settles in when the location changes. Newcomers walk in from the nearer side, and outfit changes dissolve. Set **Motion** to Off, Subtle or Lively under Extensions → Art Engine. Your system's reduce-motion setting is respected.
+- **Speaker focus:** whoever spoke last steps forward a touch and the others dim a little. In group chats, the focus moves as soon as the next member is picked to reply. It can be turned off in settings.
 - **Full scenes:** images that aren't transparent still work. They're shown on their own, without a background.
 
 ## Second monitor
