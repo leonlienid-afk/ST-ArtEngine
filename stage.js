@@ -38,3 +38,39 @@ back.addEventListener('click', e => { e.stopPropagation(); enterFs(); });
 document.getElementById('fs').addEventListener('click', fs);
 addEventListener('dblclick', fs);
 addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') fs(); });
+
+/* ---------- zoom and pan ----------
+   The wheel zooms in toward the mouse. While zoomed, moving the mouse looks around: the mouse's place
+   in the window picks the place in the scene, so the spot under the mouse stays put while zooming.
+   Leaving the window, Esc or 0 springs back to the full shot. */
+const root = document.getElementById('stage'), chip = document.getElementById('zoom');
+const MAXZ = 4;
+let zoom = 1, shown = 1, mx = .5, my = .5, sx = .5, sy = .5, raf = 0;
+const frame = () => {
+    // ease toward the target so zooming and looking around glide
+    shown += (zoom - shown) * .18; sx += (mx - sx) * .14; sy += (my - sy) * .14;
+    const settled = Math.abs(zoom - shown) < .002 && Math.abs(mx - sx) < .0005 && Math.abs(my - sy) < .0005;
+    if (settled) { shown = zoom; sx = mx; sy = my; }
+    const W = innerWidth, H = innerHeight;
+    root.style.transform = shown > 1.001 ? `translate(${(-sx * (shown - 1) * W).toFixed(1)}px,${(-sy * (shown - 1) * H).toFixed(1)}px) scale(${shown.toFixed(4)})` : '';
+    raf = settled ? 0 : requestAnimationFrame(frame);
+};
+const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
+const showChip = () => {
+    chip.textContent = zoom > 1.01 ? `${zoom.toFixed(1)}× · Esc to reset` : '';
+    chip.classList.toggle('on', zoom > 1.01); clearTimeout(chip.t);
+    chip.t = setTimeout(() => chip.classList.remove('on'), 1600);
+};
+const setZoom = z => { zoom = Math.min(MAXZ, Math.max(1, z)); showChip(); kick(); };
+const reset = () => setZoom(1);
+addEventListener('wheel', e => {
+    e.preventDefault();
+    mx = e.clientX / innerWidth; my = e.clientY / innerHeight;
+    if (zoom === 1) { sx = mx; sy = my; } // start the zoom right where the mouse is
+    setZoom(zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? .05 : .0015)));
+}, { passive: false });
+addEventListener('mousemove', e => { mx = e.clientX / innerWidth; my = e.clientY / innerHeight; if (zoom > 1) kick(); });
+document.documentElement.addEventListener('mouseleave', reset);
+addEventListener('blur', reset);
+addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === '0') reset(); });
+addEventListener('resize', kick);

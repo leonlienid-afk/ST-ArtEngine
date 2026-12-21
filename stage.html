@@ -15,12 +15,16 @@
     #status[hidden], #back[hidden] { display: none; }
     #back { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font: 14px system-ui, sans-serif; color: #fff; background: #000c; border: 1px solid #fff3; padding: 8px 16px; border-radius: 999px; z-index: 1000; cursor: pointer; }
     #back b { color: #ffd27a; }
+    #stage { transform-origin: 0 0; will-change: transform; }
+    #zoom { position: fixed; left: 14px; bottom: 14px; font: 600 13px system-ui, sans-serif; color: #fffc; background: #000a; padding: 5px 12px; border-radius: 999px; z-index: 1000; opacity: 0; transition: opacity .4s; pointer-events: none; }
+    #zoom.on { opacity: 1; }
 </style>
 </head>
 <body>
 <div id="stage"></div>
-<div id="bar"><button id="fs" title="Fullscreen (F or double-click). F11 gives a fullscreen that stays put.">Fullscreen</button></div>
+<div id="bar"><button id="fs" title="Fullscreen (F or double-click). F11 gives a fullscreen that stays put. Scroll to zoom in where the mouse is; move the mouse to look around; Esc or 0 resets.">Fullscreen</button></div>
 <button id="back" hidden>Fullscreen ended. <b>Click to go back</b> · tip: press F11 for fullscreen that stays</button>
+<div id="zoom"></div>
 <div id="status">Waiting for SillyTavern… keep its tab open.</div>
 <script type="module" src="stage.js"></script>
 </body>

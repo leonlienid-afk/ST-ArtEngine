@@ -129,9 +129,28 @@ const CSS = `
 .aes-sp.fadein .aes-fig{animation:aes-in .7s ease}
 .aes-sp.join{animation:aes-join .9s cubic-bezier(.2,.7,.3,1)}
 .aes[data-motion=on] .aes-fig img{transform-origin:50% var(--feet,100%);animation:aes-breath var(--bd,4.4s) ease-in-out var(--bdl,0s) infinite,aes-sway var(--sd,8s) ease-in-out var(--sdl,0s) infinite}
-.aes[data-motion=on] .aes-bg{scale:1.03;--d:calc(.45%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
+.aes[data-motion=on] .aes-bg{scale:calc(1.03 + .015*var(--aes-m));--d:calc(.45%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
 .aes[data-motion=on] .aes-layer{--d:calc(1.1%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
 .aes[data-motion=on] .aes-cam.settle{animation:aes-settle 2.8s cubic-bezier(.2,.6,.3,1)}
+.aes-cam{translate:var(--lean,0) 0;transition:translate 1.6s cubic-bezier(.3,.1,.3,1)}
+@keyframes aes-talk{0%,100%{translate:0 0}20%{translate:0 -.5%}35%{translate:0 .1%}55%{translate:0 -.35%}70%{translate:0 0}85%{translate:0 -.25%}}
+.aes[data-motion=on] .aes-sp.talk .aes-fig{animation:aes-talk 1.15s ease-in-out infinite}
+@keyframes aes-leave{to{opacity:0;translate:var(--to,0) 0}}
+.aes-ghost.leave{animation:aes-leave .9s cubic-bezier(.5,0,.8,.4) forwards}
+.aes-sh{transform-origin:50% 50%;transition:transform .6s}
+.aes-glow,.aes-wrap{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;opacity:0;transition:opacity .8s}
+.aes-glow{background:radial-gradient(circle at var(--lx) var(--ly),rgb(var(--lc)/.55),rgb(var(--lc)/.18) 22%,transparent 55%)}
+.aes-rays{position:absolute;inset:-20%;background:repeating-conic-gradient(from 0deg at var(--lx2) var(--ly2),rgb(var(--lc)/.16) 0 3deg,transparent 3deg 11deg);-webkit-mask:radial-gradient(circle at var(--lx2) var(--ly2),#000 0,#0008 25%,transparent 60%);mask:radial-gradient(circle at var(--lx2) var(--ly2),#000 0,#0008 25%,transparent 60%);transform-origin:var(--lx2) var(--ly2)}
+@keyframes aes-rays{from{rotate:-2deg}to{rotate:2deg}}
+.aes[data-motion=on] .aes-rays{animation:aes-rays 18s ease-in-out infinite alternate}
+.aes-wrap{background:radial-gradient(circle at var(--lx) var(--ly),rgb(var(--lc)/.22),transparent 45%)}
+.aes-finish{position:absolute;inset:0;pointer-events:none;z-index:800}
+.aes-finish::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 75% 70% at 50% 48%,transparent 55%,rgb(0 0 0/calc(.55*var(--fin,.5))) 100%)}
+.aes-finish::after{content:'';position:absolute;inset:-50%;opacity:calc(.16*var(--fin,.5));mix-blend-mode:overlay;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+@keyframes aes-grain{0%{translate:0 0}20%{translate:-3% 2%}40%{translate:2% -4%}60%{translate:-4% -1%}80%{translate:3% 3%}100%{translate:0 0}}
+.aes[data-motion=on] .aes-finish::after{animation:aes-grain .9s steps(5) infinite}
+.aes.full .aes-glow,.aes.full .aes-wrap{display:none}
+@media (prefers-reduced-motion:reduce){.aes .aes-rays,.aes .aes-finish::after,.aes-sp.talk .aes-fig{animation:none!important}}
 @media (prefers-reduced-motion:reduce){.aes .aes-fig img,.aes .aes-bg,.aes .aes-layer,.aes .aes-cam,.aes-sp{animation:none!important}}
 .aes-msg[hidden]{display:none}
 .aes-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:#fff9;font:15px sans-serif;pointer-events:none}
@@ -156,7 +175,7 @@ export class Stage {
         this.items = []; this.bgA = null; this.hz = .9; this.front = 0; this.bgUrl = null; this.full = null;
         root.classList.add('aes');
         root.classList.toggle('interactive', !!opt.interactive);
-        root.innerHTML = `<div class="aes-cam"><div class="aes-bg"><img alt=""><img alt=""></div><div class="aes-layer"></div></div><img class="aes-full" alt="">
+        root.innerHTML = `<div class="aes-cam"><div class="aes-bg"><img alt=""><img alt=""><div class="aes-glow"><div class="aes-rays"></div></div></div><div class="aes-layer"></div><div class="aes-wrap"></div></div><img class="aes-full" alt=""><div class="aes-finish"></div>
             <div class="aes-hz" tabindex="0" role="slider" aria-label="Horizon (eye level)"><span></span></div><div class="aes-msg" hidden></div>
             <svg class="aes-fx" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>`;
         this.$ = s => root.querySelector(s);
@@ -193,6 +212,27 @@ export class Stage {
 
     /* geometry */
     size() { return { W: this.root.clientWidth || 16, H: this.root.clientHeight || 9 }; }
+    /** Bloom from the background's brightest spot, and the camera leaning toward whoever is speaking. */
+    drawLight() {
+        const root = this.root, sc = this.scene, b = this.bgA;
+        const glow = root.querySelector('.aes-glow'), wrap = root.querySelector('.aes-wrap');
+        if (b && sc.bloom !== false && !root.classList.contains('full')) {
+            const g = this.cover();
+            const x = (b.hi.u * g.dw + g.ox) / g.W * 100, y = (b.hi.v * g.dh + g.oy) / g.H * 100;
+            // only a genuinely bright highlight blooms; a flat, dim scene gets little or none
+            const k = clamp((b.hi.lum - .62) / .3, 0, 1) * clamp((b.hi.lum - b.lum) / .3, 0, 1);
+            const lc = b.hi.c.map(v => Math.round(v + (255 - v) * .3)).join(' ');
+            for (const el of [glow, wrap]) { el.style.setProperty('--lx', x.toFixed(1) + '%'); el.style.setProperty('--ly', y.toFixed(1) + '%'); el.style.setProperty('--lc', lc); }
+            // rays are drawn in a box 20% larger on each side
+            glow.style.setProperty('--lx2', ((x + 20) / 1.4).toFixed(1) + '%'); glow.style.setProperty('--ly2', ((y + 20) / 1.4).toFixed(1) + '%');
+            glow.style.opacity = (k * .9).toFixed(2); wrap.style.opacity = (k * .8).toFixed(2);
+            glow.querySelector('.aes-rays').style.display = k > .35 && y < 60 ? '' : 'none';
+        } else { glow.style.opacity = 0; wrap.style.opacity = 0; }
+        // lean: the camera shifts a little toward the speaker, like cutting between people
+        const sp = sc.focus !== false && this.items.length > 1 ? this.items.find(it => it.key === sc.speaker) : null;
+        const m = { off: 0, subtle: 1, lively: 1.8 }[sc.motion ?? 'subtle'] ?? 1;
+        root.querySelector('.aes-cam').style.setProperty('--lean', sp && m ? (clamp((50 - sp.x) * .04, -1, 1) * Math.min(m, 1.4)).toFixed(2) + '%' : '0%');
+    }
     cover() {
         const { W, H } = this.size(), ar = this.bgA?.ar || 16 / 9;
         const s = Math.max(W / ar, H), dw = ar * s, dh = s;
@@ -264,7 +304,7 @@ export class Stage {
             });
             if (!bad) break; f -= .01; if (real == null) Hh = f + span;
         }
-        this.hz = Hh;
+        this.hz = Hh; this.baseF = f;
         const side = this.bgA && this.bgA.hi.u > .5 ? -1 : 1;
         items.forEach((it, i) => {
             if (it.pos) { it.x = it.pos.x; it.f = Math.min(it.pos.f, Hh - .06); }
@@ -306,7 +346,9 @@ export class Stage {
         it.size = look.size ?? 100;
     }
     grade(it) {
-        const L = (it.match || it.light || it.haze) ? this.localStats(it) : null, a = it.a;
+        // characters placed further back get extra haze, like real distance
+        const haze = Math.min(100, it.haze + (it.dh || 0) * 35);
+        const L = (it.match || it.light || haze) ? this.localStats(it) : null, a = it.a;
         const sl = [1, 1, 1], ic = [0, 0, 0];
         if (!L) return { sl, ic };
         if (it.match || it.light) {
@@ -320,9 +362,9 @@ export class Stage {
             for (let c = 0; c < 3; c++) { sl[c] = ct * g[c] * k; ic[c] = a.mean[c] * (1 - ct) * g[c] * k; }
         }
         // haze: raise the character's blacks toward the scene's blacks (never darkens)
-        if (it.haze) for (let c = 0; c < 3; c++) {
+        if (haze) for (let c = 0; c < 3; c++) {
             const gd = a.dark[c] * sl[c] + ic[c];
-            const l = clamp(it.haze / 100 * (L.dark[c] - gd) / Math.max(.05, 1 - gd), 0, .45);
+            const l = clamp(haze / 100 * (L.dark[c] - gd) / Math.max(.05, 1 - gd), 0, .45);
             sl[c] *= 1 - l; ic[c] = ic[c] * (1 - l) + l;
         }
         return { sl, ic };
@@ -361,11 +403,22 @@ export class Stage {
         const m = { off: 0, subtle: 1, lively: 1.8 }[sc.motion ?? 'subtle'] ?? 1;
         root.dataset.motion = m ? 'on' : 'off';
         root.style.setProperty('--aes-m', m);
+        root.style.setProperty('--fin', ((sc.finish ?? 50) / 100).toFixed(2));
         if (rebuild) {
             const p = `aes${this.id}_`, layer = this.$('.aes-layer');
             // what was on stage before: to slide newcomers in and dissolve changed images
             const before = new Map([...layer.querySelectorAll('.aes-sp')].map(e => [e.dataset.key, e]));
             const first = !this.drawn; this.drawn = true;
+            // whoever left walks out toward the nearer edge
+            if (!first && m) for (const [key, old] of before) {
+                if (this.items.some(it => it.key === key)) continue;
+                const g = old.cloneNode(true), x = parseFloat(old.style.left) || 50;
+                g.className = 'aes-ghost leave'; g.removeAttribute('data-i');
+                g.style.setProperty('--to', (x < 50 ? -1 : 1) * Math.round(this.size().W * .15) + 'px');
+                g.querySelector('img').style.filter = old.querySelector('img').style.filter.replace(/url\([^)]*\)\s*/, '');
+                g.querySelector('.aes-fig').style.animation = 'none';
+                layer.after(g); setTimeout(() => g.remove(), 950);
+            }
             layer.innerHTML = this.items.map((it, z) => `<div class="aes-sp" data-key="${esc(it.key)}" data-i="${z}" style="z-index:${z + 1}"><div class="aes-sh"></div><div class="aes-fig"><img src="${esc(it.url)}" alt="" draggable="false"></div></div>`).join('');
             const { W: lw } = this.size();
             this.items.forEach((it, i) => {
@@ -412,6 +465,7 @@ export class Stage {
         }
         this.items.forEach((it, i) => this.applyItem(it, i));
         this.drawHz();
+        this.drawLight();
     }
     applyItem(it, i) {
         const el = this.root.querySelectorAll('.aes-sp')[i]; if (!el) return;
@@ -423,6 +477,9 @@ export class Stage {
         el.classList.toggle('spk', sp != null && it.key === sp);
         el.classList.toggle('dim', sp != null && it.key !== sp);
         el.style.zIndex = sp != null && it.key === sp ? 50 : i + 1;
+        el.classList.toggle('talk', this.scene.talking != null && it.key === this.scene.talking);
+        // depth: how far behind the group's ground line this character was moved (0 = with the group)
+        it.dh = it.pos && this.baseF != null ? clamp((it.f - this.baseF) / Math.max(.05, this.hz - this.baseF), 0, 1) : 0;
         el.querySelector('.aes-fig').style.transform = it.flipped ? 'scaleX(-1)' : '';
         const G = this.grade(it), f = this.root.querySelector('#' + fid);
         if (f) {
@@ -435,7 +492,10 @@ export class Stage {
                 const g = this.cover(), B = this.box(it);
                 const lx = b.hi.u * g.dw + g.ox, ly = b.hi.v * g.dh + g.oy;
                 const vx = lx - B.cx * g.W, vy = ly - (B.y0 + B.y1) / 2 * g.H, m = Math.hypot(vx, vy) || 1;
-                ux = vx / m; uy = vy / m; if (it.flipped) ux = -ux;
+                ux = vx / m; uy = vy / m;
+                // the ground shadow falls away from the light, longer when the light is to the side
+                el.querySelector('.aes-sh').style.transform = `translateX(${(-ux * 22).toFixed(1)}%) scaleX(${(1 + Math.abs(ux) * .55).toFixed(2)})`;
+                if (it.flipped) ux = -ux;
             }
             const w = clamp((1 + it.rim / 100 * 5) * px, .6, 12);
             const hc = b ? b.hi.c.map(v => v / 255) : [1, 1, 1];
@@ -448,7 +508,8 @@ export class Stage {
             gn.setAttribute('k3', amt.toFixed(3)); gn.setAttribute('k4', (-amt / 2).toFixed(3));
             f.querySelector('.sb').setAttribute('stdDeviation', (it.soft / 100 * 1.6 * px).toFixed(2));
         }
-        el.querySelector('img').style.filter = `url(#${fid}) brightness(${it.br}%) saturate(${it.sat}%)`;
+        const soft = it.dh ? ` blur(${(it.dh * 1.4 * Math.max(.5, it.h / 100 * this.size().H / 700)).toFixed(2)}px)` : '';
+        el.querySelector('img').style.filter = `url(#${fid}) brightness(${it.br}%) saturate(${it.sat}%)${soft}`;
         const sh = el.querySelector('.aes-sh'), c = it.cal;
         sh.style.bottom = ((1 - (c.feet ?? 1)) * 100 - 3.5) + '%'; sh.style.opacity = c.feet == null ? 0 : (it.shadow / 100).toFixed(2);
     }

@@ -11,7 +11,7 @@ const DEFAULTS = {
     v: 2, autoOpen: true, followChat: true, calOnImport: true,
     ai: { on: true, mode: 'tag', depth: 1 },
     chars: {}, bgs: [],
-    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, motion: 'subtle', focus: true },
+    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, motion: 'subtle', focus: true, bloom: true, finish: 50 },
     layout: null, view: 'stage', gid: null,
 };
 const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' };
@@ -108,12 +108,13 @@ function buildScene() {
         if (!img) continue;
         cast.push({ key: cid, url: abs(img.path), height: c.height || DEFAULT_HEIGHT, cal: img.cal || null, look: img.look || {}, pos: S.scene.pos[cid] || null, flip: S.scene.flip[cid] ?? null });
     }
-    return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast, motion: S.scene.motion || 'subtle', focus: S.scene.focus !== false, speaker };
+    return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast, motion: S.scene.motion || 'subtle', focus: S.scene.focus !== false, speaker, talking,
+        bloom: S.scene.bloom !== false, finish: S.scene.finish ?? 50 };
 }
 
 /* ---------- who's speaking (for speaker focus) ---------- */
 
-let speaker = null;
+let speaker = null, talking = null;
 /** The Art Engine character behind a chat message, by card avatar (group messages record it) or by name. */
 function charForMessage(m) {
     const c = ctx();
@@ -132,6 +133,16 @@ function updateSpeaker() {
     if (who !== speaker) { speaker = who; pushScene(); }
 }
 function setSpeaker(id) { if (id && id !== speaker) { speaker = id; pushScene(); } }
+/** While a reply streams in, its character moves as if talking. */
+let drafted = null;
+function startTalking() {
+    if (talking) return;
+    const c = ctx(), who = drafted || (!c.groupId && c.characterId != null
+        ? charList().find(x => x.avatar && x.avatar === c.characters[c.characterId]?.avatar)?.id : null);
+    if (!who) return;
+    speaker = talking = who; pushScene();
+}
+function stopTalking() { drafted = null; if (talking) { talking = null; pushScene(); } }
 let pushQ = 0;
 function pushScene() {
     cancelAnimationFrame(pushQ);
@@ -1186,6 +1197,8 @@ function addUi() {
             <label for="ae_motion">Motion (breathing, sway, camera drift, entrances)</label>
             <select id="ae_motion" class="text_pole"><option value="off">Off</option><option value="subtle">Subtle</option><option value="lively">Lively</option></select>
             <label class="checkbox_label"><input type="checkbox" id="ae_focus"> Highlight who's speaking (the others dim a little)</label>
+            <label class="checkbox_label"><input type="checkbox" id="ae_bloom"> Glow from bright lights in the background</label>
+            <label>Film finish (vignette and grain): <span id="ae_finv"></span><input type="range" id="ae_fin" min="0" max="100" step="5"></label>
             <hr>
             <label class="checkbox_label"><input type="checkbox" id="ae_ai"> Let the AI pick the background and outfits</label>
             <label for="ae_aimode">How the AI picks</label>
@@ -1211,6 +1224,10 @@ function addUi() {
     blur();
     $('#ae_motion').val(S.scene.motion || 'subtle').on('change', e => { S.scene.motion = e.target.value; save(); pushScene(); });
     $('#ae_focus').prop('checked', S.scene.focus !== false).on('change', e => { S.scene.focus = e.target.checked; save(); pushScene(); });
+    $('#ae_bloom').prop('checked', S.scene.bloom !== false).on('change', e => { S.scene.bloom = e.target.checked; save(); pushScene(); });
+    const fin = () => $('#ae_finv').text(S.scene.finish ? S.scene.finish + '%' : 'off');
+    $('#ae_fin').val(S.scene.finish ?? 50).on('input', e => { S.scene.finish = +e.target.value; fin(); save(); pushScene(); });
+    fin();
     const aiHint = () => {
         $('#ae_aihint').text(S.ai.mode === 'tag'
             ? 'The AI ends each reply with a short [scene: …] line. Art Engine reads it and removes it, so you never see it. No extra requests. (While a reply streams, the line may flash briefly.)'
@@ -1252,7 +1269,12 @@ jQuery(async () => {
     // in a group, focus moves to the member about to reply as soon as they're picked
     eventSource.on(eventTypes.GROUP_MEMBER_DRAFTED, chId => {
         const avatar = ctx().characters[chId]?.avatar;
-        setSpeaker(charList().find(x => x.avatar && x.avatar === avatar)?.id);
+        drafted = charList().find(x => x.avatar && x.avatar === avatar)?.id || null;
+        setSpeaker(drafted);
     });
+    eventSource.on(eventTypes.STREAM_TOKEN_RECEIVED, startTalking);
+    for (const ev of ['GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED']) eventSource.on(eventTypes[ev], stopTalking);
+    // in a group, one member finishing hands over to the next: stop talking when their message lands
+    eventSource.on(eventTypes.MESSAGE_RECEIVED, () => { talking = null; });
     addEventListener('resize', () => P && place());
 });
