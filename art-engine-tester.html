@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Art Engine scene tester</title>
+<meta name="claude:search" content="A drag-and-drop scene compositing tester. Drop background images and transparent character sprites, calibrate each character image (head, eye line, feet, facing, height), mark the background horizon, and characters are auto-scaled in perspective, turned to face each other and lit to match the scene. Dark editor-style layout similar to a visual novel scene builder.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#131418;--panel:#1b1d23;--panel2:#22252d;--line:#2e313b;--ink:#eceef2;--mute:#a0a6b3;--acc:#ff7a59;--acc2:#ffb199;--eye:#6cc4ff;--feet:#7be08a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+header{display:flex;align-items:baseline;gap:8px 18px;flex-wrap:wrap;padding:14px 20px 12px;border-bottom:1px solid var(--line)}
+h1{font:700 30px/1.05 Outfit,system-ui,sans-serif;margin:0}
+h1 span{color:var(--acc)}
+header p{margin:0;color:var(--mute);font-size:14px}
+.app{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 350px;min-height:0}
+main{display:flex;flex-direction:column;min-height:0;padding:16px}
+.stagebox{flex:1;display:grid;place-items:center;min-height:0}
+.stage{--ar:16/9;--n:1.7778;position:relative;overflow:hidden;width:min(100%,calc((100dvh - 190px) * var(--n)));aspect-ratio:var(--ar);border-radius:12px;background:#000;box-shadow:0 20px 60px #0008;user-select:none;touch-action:none}
+.bgl{position:absolute;inset:0}
+.bgl img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s}
+.bgl img.on{opacity:1}
+.bgl.blurred img{transform:scale(1.04)}
+.chk{position:absolute;inset:0;display:none}
+.stage[data-check=checker] .chk{display:block;background:repeating-conic-gradient(#555 0 25%,#888 0 50%) 0 0/24px 24px}
+.stage[data-check=magenta] .chk{display:block;background:#ff00d4}
+.stage[data-check=white] .chk{display:block;background:#fff}
+.stage[data-check=black] .chk{display:block;background:#000}
+.layer{position:absolute;inset:0}
+.sp{position:absolute;transform:translateX(-50%);cursor:grab}
+.sp:active{cursor:grabbing}
+.fig{position:relative;height:100%}
+.fig img{display:block;height:100%;width:auto;pointer-events:none}
+.sh{position:absolute;left:8%;right:8%;height:8%;background:radial-gradient(closest-side,#000d,#0000);pointer-events:none}
+.sp.on .fig{outline:2px dashed var(--acc);outline-offset:4px}
+.stage.raw .fig img{filter:none!important}
+.stage.raw .sh{display:none}
+.stage.raw .bgl{filter:none!important}
+.stage.raw .sp.on .fig,.stage.clean .sp.on .fig{outline:none}
+.hz{position:absolute;left:0;right:0;height:22px;transform:translateY(-50%);cursor:ns-resize;z-index:900;display:none;touch-action:none}
+.hz::before{content:'';position:absolute;left:0;right:0;top:10px;border-top:2px dashed var(--eye)}
+.hz span{position:absolute;left:10px;top:-14px;background:var(--eye);color:#06121c;font:600 12px Inter,sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.hz.unset::before{opacity:.5}
+.stage.showhz .hz{display:block}
+.hint{position:absolute;inset:0;display:none;place-items:center;background:#ff7a5933;border:3px dashed var(--acc);border-radius:12px;font:600 20px Outfit,sans-serif;pointer-events:none;z-index:999}
+body.drag .hint{display:grid}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding-top:12px;color:var(--mute);font-size:14px}
+.bar b{color:var(--ink);font-weight:600}
+kbd{font:12px Inter,sans-serif;background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--ink)}
+aside{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;min-height:0}
+section{padding:16px 18px;border-bottom:1px solid var(--line)}
+h2{font:600 17px/1.2 Outfit,system-ui,sans-serif;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+h2 small{font:500 13px Inter,sans-serif;color:var(--mute)}
+.lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px;min-height:72px;border-radius:10px;padding:2px}
+.lib.over{outline:2px dashed var(--acc)}
+.th{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;cursor:pointer;border:2px solid transparent;background:var(--panel2)}
+#lib-sp .th{background:repeating-conic-gradient(#2a2d35 0 25%,#353944 0 50%) 0 0/14px 14px}
+.th img{width:100%;height:100%;object-fit:cover;display:block}
+#lib-sp .th img{object-fit:contain}
+.th.on{border-color:var(--acc)}
+.th:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+.th .x,.th .ed{position:absolute;top:3px;width:24px;height:24px;border-radius:50%;border:0;background:#000b;color:#fff;font-size:14px;line-height:1;cursor:pointer;display:none;padding:0;min-height:0}
+.th .x{right:3px}.th .ed{left:3px}
+.th:hover .x,.th:focus-within .x,.th:hover .ed,.th:focus-within .ed{display:block}
+.th .warn{position:absolute;left:0;right:0;bottom:0;background:#b3261ee6;color:#fff;font-size:11px;line-height:1.3;padding:2px 4px;text-align:center}
+.th .need{position:absolute;left:0;right:0;top:0;background:#6cc4ffe6;color:#06121c;font-size:11px;line-height:1.3;padding:2px 4px;text-align:center;font-weight:600}
+.th:hover .need{display:none}
+.th .ct{position:absolute;left:4px;bottom:3px;background:#000b;color:#fff;font-size:11px;padding:0 5px;border-radius:4px}
+.empty{grid-column:1/-1;margin:0;padding:18px 8px;text-align:center;color:var(--mute);font-size:14px;border:1.5px dashed var(--line);border-radius:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button,select,.btn{font:500 14px Inter,sans-serif;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:8px;min-height:38px;padding:0 12px;cursor:pointer}
+button:hover,.btn:hover{border-color:#4a4f5c}
+button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{outline:2px solid var(--acc2);outline-offset:1px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#1a0d08;font-weight:600}
+.btn{display:inline-flex;align-items:center;position:relative}
+.btn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+select{font-size:16px;width:100%}
+input[type=text]{font:16px Inter,sans-serif;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:6px 10px;width:100%}
+label.r{display:grid;grid-template-columns:110px minmax(0,1fr) 44px;align-items:center;gap:10px;font-size:14px;color:var(--mute);margin:6px 0}
+label.r output{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+label.s{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:10px;font-size:14px;color:var(--mute);margin:6px 0}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);margin:6px 0;min-height:32px}
+.check input{width:18px;height:18px;accent-color:var(--acc);flex:none}
+fieldset{border:0;padding:0;margin:0}
+fieldset:disabled{opacity:.45}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.meta{font-size:13px;color:var(--mute);margin:-4px 0 8px}
+.tag{display:inline-block;font-size:12px;color:#1a0d08;background:var(--acc2);border-radius:4px;padding:0 6px;margin-left:6px;vertical-align:1px}
+
+/* calibration dialog */
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:0;width:min(1000px,96vw);max-height:94vh;overflow:auto}
+dialog::backdrop{background:#000b}
+.calgrid{display:grid;grid-template-columns:minmax(0,1fr) 330px}
+.calview{background:repeating-conic-gradient(#262930 0 25%,#30333c 0 50%) 0 0/16px 16px;display:grid;place-items:center;padding:28px 140px 28px 70px;overflow:hidden}
+.calimg{position:relative;height:min(70vh,640px)}
+.calimg img{height:100%;width:auto;display:block;max-width:none;user-select:none;-webkit-user-drag:none}
+.ln{--c:var(--acc);position:absolute;left:-14px;right:-14px;height:20px;transform:translateY(-50%);cursor:ns-resize;touch-action:none;z-index:2}
+.ln::before{content:'';position:absolute;left:0;right:0;top:9px;height:2px;background:var(--c);box-shadow:0 0 0 1px #0006}
+.ln span{position:absolute;left:calc(100% + 6px);top:50%;transform:translateY(-50%);background:var(--c);color:#111;font:600 12px Inter,sans-serif;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.ln[data-l=eyes]{--c:var(--eye)}.ln[data-l=feet]{--c:var(--feet)}
+.ln:focus-visible::before{height:4px;top:8px}
+.ruler{position:absolute;top:0;bottom:0;left:-46px;width:30px;pointer-events:none}
+.tick{position:absolute;right:0;width:14px;border-top:1px solid #ffffffb0}
+.tick b{position:absolute;right:18px;top:-9px;font:500 12px Inter,sans-serif;color:#ffffffd0}
+.tick.est{border-top-style:dashed;opacity:.7}
+.ghost{position:absolute;left:50%;transform:translateX(-50%);border:1.5px dashed #7be08a90;border-top:0;border-radius:0 0 40% 40%;pointer-events:none}
+.calform{padding:20px;display:flex;flex-direction:column;gap:12px}
+.calform h2{font-size:22px;margin:0}
+.calform p{margin:0;font-size:14px;color:var(--mute)}
+.fl{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+.fl output{font-size:13px;color:var(--ink)}
+.seg{display:flex;gap:6px}
+.seg label{flex:1;position:relative}
+.seg input{position:absolute;opacity:0;inset:0}
+.seg span{display:block;text-align:center;padding:9px 4px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:14px;color:var(--ink);background:var(--panel2)}
+.seg input:checked+span{background:var(--acc);color:#1a0d08;border-color:var(--acc);font-weight:600}
+.seg input:focus-visible+span{outline:2px solid var(--acc2);outline-offset:1px}
+.readout{background:var(--panel2);border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.45}
+.readout b{color:var(--acc2)}
+.calbtns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:auto}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:13px}
+.legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}
+
+@media(max-width:900px){
+ body{height:auto}
+ .app{grid-template-columns:minmax(0,1fr)}
+ .stage{width:100%}
+ aside{border-left:0;border-top:1px solid var(--line)}
+ .calgrid{grid-template-columns:minmax(0,1fr)}
+ .calview{padding:24px 120px 24px 60px}
+ .calimg{height:min(55vh,520px)}
+}
+@media(prefers-reduced-motion:reduce){.bgl img{transition:none}}
+</style>
+</head>
+<body>
+<header>
+ <h1>Art Engine <span>scene tester</span></h1>
+ <p>Drop backgrounds and transparent character art, then judge the composite.</p>
+</header>
+<div class="app">
+ <main>
+  <div class="stagebox">
+   <div class="stage" id="stage" data-check="off">
+    <div class="bgl" id="bgl"><img id="bgA" alt=""><img id="bgB" alt=""></div>
+    <div class="chk"></div>
+    <div class="layer" id="layer"></div>
+    <div class="hz unset" id="hz" tabindex="0" role="slider" aria-label="Horizon line"><span>Horizon · eye level</span></div>
+    <div class="hint">Drop images: transparent ones become characters</div>
+   </div>
+  </div>
+  <div class="bar">
+   <span id="status"></span>
+   <span>Drag to move (up/down = depth) · scroll to resize · <kbd>[</kbd> <kbd>]</kbd> backgrounds · <kbd>F</kbd> flip · <kbd>Del</kbd> remove</span>
+   <button id="raw" title="Hold to see the raw composite without effects">Hold: compare raw</button>
+  </div>
+ </main>
+ <aside>
+  <section>
+   <h2>Backgrounds <small id="n-bg"></small></h2>
+   <div class="lib" id="lib-bg" data-k="bg"></div>
+   <div class="row"><label class="btn">Add backgrounds<input type="file" id="f-bg" accept="image/*" multiple></label><button id="clearbg">No background</button></div>
+  </section>
+  <section>
+   <h2>Characters <small id="n-sp"></small></h2>
+   <div class="lib" id="lib-sp" data-k="sp"></div>
+   <div class="row"><label class="btn">Add characters<input type="file" id="f-sp" accept="image/*" multiple></label></div>
+   <label class="check"><input type="checkbox" id="c-calimp" checked> Calibrate images as they're added</label>
+   <label class="check"><input type="checkbox" id="c-autoadd" checked> Auto-match characters as they're added</label>
+   <p class="note">Click a character to put it on stage, or the pencil to calibrate it. Images and calibrations are remembered in this browser when it allows.</p>
+   <p class="note" id="samplenote">The park, the evening room and the character are sample art.</p>
+  </section>
+  <section>
+   <h2>Selected character</h2>
+   <fieldset id="selset" disabled>
+    <p class="meta" id="selname">Click a character on stage to adjust it.</p>
+    <label class="r">Size<input type="range" id="s-h" min="10" max="200" value="78"><output id="o-h"></output></label>
+    <label class="r">Light match<input type="range" id="s-light" min="0" max="100" value="0"><output id="o-light"></output></label>
+    <label class="r">Color match<input type="range" id="s-match" min="0" max="100" value="0"><output id="o-match"></output></label>
+    <label class="r">Brightness<input type="range" id="s-br" min="40" max="160" value="100"><output id="o-br"></output></label>
+    <label class="r">Saturation<input type="range" id="s-sat" min="0" max="200" value="100"><output id="o-sat"></output></label>
+    <label class="r">Haze<input type="range" id="s-haze" min="0" max="100" value="0"><output id="o-haze"></output></label>
+    <label class="r">Rim light<input type="range" id="s-rim" min="0" max="100" value="0"><output id="o-rim"></output></label>
+    <label class="r">Grain<input type="range" id="s-grain" min="0" max="100" value="0"><output id="o-grain"></output></label>
+    <label class="r">Edge soften<input type="range" id="s-soft" min="0" max="100" value="0"><output id="o-soft"></output></label>
+    <label class="r">Ground shadow<input type="range" id="s-shadow" min="0" max="100" value="40"><output id="o-shadow"></output></label>
+    <label class="check"><input type="checkbox" id="s-flip"> Flip horizontally</label>
+    <div class="row">
+     <button class="pri" id="auto">Auto-match to scene</button>
+     <button id="calsel">Calibrate image</button>
+     <button id="resetlook">Reset look</button>
+    </div>
+    <div class="row">
+     <button id="fwd">Bring forward</button>
+     <button id="back">Send back</button>
+     <button id="dup">Duplicate</button>
+     <button id="del">Remove</button>
+    </div>
+    <p class="note">Auto characters keep their perspective: drag one up to move it further back and it shrinks.</p>
+   </fieldset>
+  </section>
+  <section>
+   <h2>Scene</h2>
+   <label class="s">Frame<select id="c-aspect">
+    <option value="16/9">16:9 wide</option>
+    <option value="4/3">4:3</option>
+    <option value="3/4">3:4 panel</option>
+    <option value="9/16">9:16 tall panel</option>
+    <option value="1/1">1:1 square</option>
+   </select></label>
+   <label class="check"><input type="checkbox" id="c-hz"> Show and edit horizon</label>
+   <div class="row" style="margin-top:0"><button id="hzclear">Clear horizon</button><span class="note" id="hzinfo" style="align-self:center;margin:0"></span></div>
+   <p class="note">Drag the line to where the sky meets the ground or sea. With an eye-level camera, it passes through every standing adult's eyes.</p>
+   <label class="r">Background blur<input type="range" id="c-blur" min="0" max="16" value="4"><output id="o-blur"></output></label>
+   <label class="r">Background light<input type="range" id="c-dim" min="30" max="130" value="100"><output id="o-dim"></output></label>
+   <label class="r">Background color<input type="range" id="c-bsat" min="0" max="160" value="100"><output id="o-bsat"></output></label>
+   <label class="s">Edge check<select id="c-check">
+    <option value="off">Off, show background</option>
+    <option value="checker">Checkerboard</option>
+    <option value="magenta">Magenta</option>
+    <option value="white">White</option>
+    <option value="black">Black</option>
+   </select></label>
+   <label class="check"><input type="checkbox" id="c-clean"> Hide selection outline</label>
+   <p class="note">Blur is measured at a 1200px-wide frame and scales with the frame. Edge check swaps the background for a flat color so halos show up.</p>
+  </section>
+ </aside>
+</div>
+
+<dialog id="cal" aria-labelledby="calh">
+ <div class="calgrid">
+  <div class="calview">
+   <div class="calimg" id="calimg">
+    <img id="calpic" alt="Character being calibrated" draggable="false">
+    <div class="ruler" id="ruler"></div>
+    <div class="ln" data-l="top" tabindex="0" role="slider" aria-label="Top of head"><span>Top of head</span></div>
+    <div class="ln" data-l="eyes" tabindex="0" role="slider" aria-label="Eye line"><span>Eyes</span></div>
+    <div class="ln" data-l="feet" tabindex="0" role="slider" aria-label="Feet"><span>Feet</span></div>
+   </div>
+  </div>
+  <form class="calform" id="calform" method="dialog">
+   <h2 id="calh">Calibrate character</h2>
+   <p id="calfile"></p>
+   <p>Drag the three lines onto the image. The numbers on the left count head-heights down from the top of the head.</p>
+   <div class="legend"><span><i style="background:var(--acc)"></i>Top of head</span><span><i style="background:var(--eye)"></i>Eyes</span><span><i style="background:var(--feet)"></i>Soles of the feet</span></div>
+   <label class="check"><input type="checkbox" id="k-nofeet"> Feet aren't in this image (cropped)</label>
+   <div class="readout" id="calread"></div>
+   <label class="fl">Character name<input type="text" id="k-name" list="names" autocomplete="off" placeholder="e.g. Annabelle"></label>
+   <datalist id="names"></datalist>
+   <label class="fl">Height<input type="text" id="k-height" autocomplete="off" placeholder="5'6&quot; or 168 cm"><output id="k-hout"></output></label>
+   <div class="fl">Facing (where the head is looking)
+    <div class="seg" role="radiogroup" aria-label="Facing">
+     <label><input type="radio" name="k-face" id="k-left" value="left"><span>← Left</span></label>
+     <label><input type="radio" name="k-face" id="k-front" value="front"><span>Forward</span></label>
+     <label><input type="radio" name="k-face" id="k-right" value="right"><span>Right →</span></label>
+    </div>
+   </div>
+   <label class="check"><input type="checkbox" id="k-noflip"> Don't flip this image (text, asymmetric details)</label>
+   <div class="calbtns">
+    <button type="button" id="k-skip">Skip</button>
+    <button type="button" class="pri" id="k-save">Save</button>
+   </div>
+  </form>
+ </div>
+</dialog>
+<svg id="fx" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const LW=[.2126,.7152,.0722];
+const luma=c=>LW[0]*c[0]+LW[1]*c[1]+LW[2]*c[2];
+const stage=$('#stage'),layer=$('#layer'),bgl=$('#bgl'),fx=$('#fx'),hz=$('#hz');
+const NS='http://www.w3.org/2000/svg';
+const CAM=160;     // assumed camera (eye-level) height in cm
+const HEADS=7.5;   // assumed body length in head-heights when feet are cropped
+const GROUND=.03;  // default ground line, fraction of frame from the bottom
+const lib={bg:[],sp:[]};
+const scene={bg:null,aspect:'16/9',blur:4,dim:100,bsat:100,check:'off',hz:.9};
+const LOOK={br:100,sat:100,match:0,light:0,rim:0,shadow:40,haze:0,grain:0,soft:0};
+let items=[],sel=null,uid=1,bgFront='A';
+
+/* ---------- storage (IndexedDB, best effort) ---------- */
+let db=null;
+const dbOpen=()=>new Promise(r=>{try{const q=indexedDB.open('art-engine-tester',1);q.onupgradeneeded=()=>q.result.createObjectStore('img',{keyPath:'id'});q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch(e){r(null)}});
+const dbPut=v=>{try{db&&db.transaction('img','readwrite').objectStore('img').put(v)}catch(e){}};
+const dbDel=id=>{try{db&&db.transaction('img','readwrite').objectStore('img').delete(id)}catch(e){}};
+const dbAll=()=>new Promise(r=>{try{const q=db.transaction('img').objectStore('img').getAll();q.onsuccess=()=>r(q.result||[]);q.onerror=()=>r([])}catch(e){r([])}});
+const saveRec=r=>{if(!r.sample)dbPut({id:r.id,kind:r.kind,name:r.name,blob:r.file,t:r.t,cal:r.cal})};
+
+/* ---------- image analysis ---------- */
+function analyze(url){return new Promise(res=>{
+ const im=new Image();
+ im.onload=()=>{
+  const ar=(im.naturalWidth/im.naturalHeight)||1,M=160;
+  const w=ar>=1?M:Math.max(1,Math.round(M*ar)),h=ar>=1?Math.max(1,Math.round(M/ar)):M;
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(im,0,0,w,h);
+  let d;try{d=x.getImageData(0,0,w,h).data}catch(e){d=null}
+  if(!d)return res({ar,alpha:0,mean:[.5,.5,.5],lum:.5,sd:.2,tm:0,bm:0,crop:false,w,h,d:null,dark:[0,0,0],det:0,hi:{c:[255,255,255],u:.5,v:0,lum:1}});
+  let t=0,S=[0,0,0],n=0,ls=[],rows=new Array(h).fill(0);
+  for(let y=0;y<h;y++)for(let i=0;i<w;i++){
+   const k=(y*w+i)*4;if(d[k+3]<200)t++;
+   if(d[k+3]>128){S[0]+=d[k];S[1]+=d[k+1];S[2]+=d[k+2];n++;rows[y]++;ls.push(luma([d[k],d[k+1],d[k+2]])/255)}
+  }
+  n=n||1;const mean=S.map(v=>v/n/255),lum=luma(mean);
+  let sd=0;for(const l of ls)sd+=(l-lum)**2;sd=Math.sqrt(sd/(ls.length||1))||.15;
+  const thr=Math.max(1,w*.02);
+  let top=rows.findIndex(r=>r>=thr),bot=h-1;while(bot>0&&rows[bot]<thr)bot--;
+  if(top<0)top=0;
+  const tm=top/h,bm=(h-1-bot)/h,crop=rows[h-1]>w*.12;
+  const L=[];for(let k=0,p=0;k<d.length;k+=4,p++)if(d[k+3]>128)L.push([luma([d[k],d[k+1],d[k+2]]),p]);
+  L.sort((a,b)=>b[0]-a[0]);const top3=L.slice(0,Math.max(1,Math.round(L.length*.03)));
+  const hc=[0,0,0];let hu=0,hv=0;
+  for(const[,p]of top3){hc[0]+=d[p*4];hc[1]+=d[p*4+1];hc[2]+=d[p*4+2];hu+=(p%w)/w;hv+=Math.floor(p/w)/h}
+  const m3=top3.length;const hcol=hc.map(v=>Math.round(v/m3));
+  // darkest ~5% of pixels (black level) and fine detail (neighbour contrast)
+  const dk=L.slice(-Math.max(1,Math.round(L.length*.05))),dc=[0,0,0];
+  for(const[,p]of dk){dc[0]+=d[p*4];dc[1]+=d[p*4+1];dc[2]+=d[p*4+2]}
+  const dark=dc.map(v=>v/dk.length/255);
+  let det=0,dn=0;
+  for(let y=0;y<h;y++)for(let i=0;i<w-1;i++){const k=(y*w+i)*4;if(d[k+3]>200&&d[k+7]>200){det+=Math.abs(luma([d[k],d[k+1],d[k+2]])-luma([d[k+4],d[k+5],d[k+6]]))/255;dn++}}
+  det=dn?det/dn:0;
+  res({ar,alpha:t/(w*h),mean,lum,sd,tm,bm,crop,w,h,d,dark,det,hi:{c:hcol,u:hu/m3,v:hv/m3,lum:luma(hcol)/255}});
+ };
+ im.onerror=()=>res(null);im.src=url;
+})}
+function guessCal(a){
+ const top=a.tm,feet=a.crop?null:1-a.bm;
+ const eyes=feet!=null?top+(feet-top)/HEADS*.5:top+.06;
+ return{top,eyes,feet,facing:'front',noflip:false,name:'',height:165,ok:false};
+}
+async function addFile(file,kind,opt={}){
+ if(!file||!/^image\//.test(file.type))return null;
+ const url=URL.createObjectURL(file);const a=await analyze(url);
+ if(!a){URL.revokeObjectURL(url);return null}
+ if(!kind)kind=a.alpha>.05?'sp':'bg';
+ const rec={id:opt.id||('i'+Date.now().toString(36)+Math.random().toString(36).slice(2,7)),kind,name:file.name||'image',url,file,t:opt.t||Date.now(),sample:!!opt.sample,...a};
+ rec.cal=opt.cal||(kind==='sp'?guessCal(a):{horizon:null});
+ if(kind==='sp'&&rec.cal.top==null)rec.cal={...guessCal(a),...rec.cal};
+ lib[kind].push(rec);
+ if(!opt.id)saveRec(rec);
+ return rec;
+}
+const find=id=>lib.bg.find(r=>r.id===id)||lib.sp.find(r=>r.id===id);
+const bgRec=()=>scene.bg&&find(scene.bg);
+const item=u=>items.find(i=>i.u===+u);
+
+/* ---------- geometry ---------- */
+function cover(b){
+ const W=stage.clientWidth||16,H=stage.clientHeight||9;
+ const s=Math.max(W/b.ar,H);const dw=b.ar*s,dh=s;
+ return{W,H,dw,dh,ox:(W-dw)/2,oy:(H-dh)/2};
+}
+// body measurements of a calibrated sprite, in image-height fractions
+function body(r){
+ const c=r.cal,head=Math.max(.01,2*(c.eyes-c.top));
+ const feetV=c.feet!=null?c.feet:c.top+head*HEADS;
+ return{head,feetV,bodyV:Math.max(.05,feetV-c.top)};
+}
+function box(it){ // visible figure in stage fractions (y from top)
+ const r=find(it.sid),W=stage.clientWidth||16,H=stage.clientHeight||9,B=body(r);
+ const h=it.h/100,wf=h*H*r.ar/W,cx=it.x/100;
+ const y1=1-it.y/100,y0=y1-h;
+ return{x0:cx-wf/2,x1:cx+wf/2,y0:y0+r.cal.top*h,y1:y0+Math.min(1,B.feetV)*h,cx,wf};
+}
+// real horizon of the background, as a fraction of the frame from the bottom
+function bgHorizon(){
+ const b=bgRec();if(!b||b.cal.horizon==null)return null;
+ const g=cover(b);return 1-(b.cal.horizon*g.dh+g.oy)/g.H;
+}
+function adj(c){const k=scene.dim/100,s=scene.bsat/100,g=luma(c);return c.map(v=>clamp((g+(v-g)*s)*k,0,1))}
+function localStats(it){
+ const b=bgRec();if(!b||!b.d)return null;
+ const g=cover(b),B=box(it);
+ const pad=B.wf*.3;
+ let x0=clamp(B.x0-pad,0,1),x1=clamp(B.x1+pad,0,1),y0=clamp(B.y0,0,1),y1=clamp(B.y1,0,1);
+ if(x1-x0<.02||y1-y0<.02){x0=0;x1=1;y0=0;y1=1}
+ const toU=x=>(x*g.W-g.ox)/g.dw,toV=y=>(y*g.H-g.oy)/g.dh;
+ const i0=clamp(Math.floor(toU(x0)*b.w),0,b.w-1),i1=clamp(Math.ceil(toU(x1)*b.w),1,b.w);
+ const j0=clamp(Math.floor(toV(y0)*b.h),0,b.h-1),j1=clamp(Math.ceil(toV(y1)*b.h),1,b.h);
+ const S=[0,0,0],ls=[],px=[];
+ for(let j=j0;j<j1;j++)for(let i=i0;i<i1;i++){const k=(j*b.w+i)*4;const c=[b.d[k]/255,b.d[k+1]/255,b.d[k+2]/255];S[0]+=c[0];S[1]+=c[1];S[2]+=c[2];const l=luma(c);ls.push(l);px.push([l,c])}
+ const n=ls.length||1;const m=adj(S.map(v=>v/n));const lum=luma(m);
+ const raw=ls.reduce((a,v)=>a+v,0)/n;let sd=0;for(const l of ls)sd+=(l-raw)**2;
+ sd=Math.sqrt(sd/n)*scene.dim/100;
+ // black level of the scene around the character: darkest ~5% of the sampled pixels
+ px.sort((a,b)=>a[0]-b[0]);const dk=px.slice(0,Math.max(1,Math.round(px.length*.05))),dc=[0,0,0];
+ for(const[,c]of dk){dc[0]+=c[0];dc[1]+=c[1];dc[2]+=c[2]}
+ const dark=adj(dc.map(v=>v/dk.length));
+ return{m,lum,sd,dark};
+}
+
+/* ---------- library ---------- */
+function renderLib(){
+ for(const k of['bg','sp']){
+  const L=lib[k];
+  $('#lib-'+k).innerHTML=L.length?L.map(r=>{
+   const on=k==='bg'?scene.bg===r.id:items.some(i=>i.sid===r.id);
+   const ct=k==='sp'?items.filter(i=>i.sid===r.id).length:0;
+   return `<div class="th${on?' on':''}" tabindex="0" role="button" data-id="${r.id}" title="${esc(r.cal.name||r.name)}" aria-label="${k==='bg'?'Use background':'Add to stage'}: ${esc(r.name)}"><img src="${r.url}" alt="">`+
+    (k==='sp'&&r.alpha<.05?'<span class="warn">No transparency</span>':'')+
+    (k==='sp'&&!r.cal.ok?'<span class="need">Calibrate</span>':'')+
+    (ct?`<span class="ct">${ct} on stage</span>`:'')+
+    (k==='sp'?`<button class="ed" data-cal="${r.id}" aria-label="Calibrate ${esc(r.name)}" title="Calibrate">✎</button>`:'')+
+    `<button class="x" data-del="${r.id}" aria-label="Delete ${esc(r.name)}" title="Delete">×</button></div>`}).join('')
+   :`<p class="empty">${k==='bg'?'Drop scene images here':'Drop transparent PNGs here'}</p>`;
+  $('#n-'+k).textContent=L.length?L.length+' loaded':'';
+ }
+ $('#samplenote').style.display=[...lib.bg,...lib.sp].some(r=>r.sample)?'':'none';
+}
+
+/* ---------- background + horizon ---------- */
+function setBg(id){
+ scene.bg=id;const r=bgRec();
+ const a=$('#bgA'),b=$('#bgB');const front=bgFront==='A'?a:b,next=bgFront==='A'?b:a;
+ if(r){
+  next.onload=()=>{next.classList.add('on');front.classList.remove('on');bgFront=bgFront==='A'?'B':'A'};
+  next.src=r.url;
+ }else{a.classList.remove('on');b.classList.remove('on')}
+ relayout();
+ refreshAll();
+}
+function applyScene(){
+ const [w,h]=scene.aspect.split('/').map(Number);
+ stage.style.setProperty('--ar',scene.aspect);stage.style.setProperty('--n',w/h);
+ const px=scene.blur*(stage.clientWidth||1200)/1200;
+ bgl.style.filter=`blur(${px.toFixed(1)}px) brightness(${scene.dim}%) saturate(${scene.bsat}%)`;
+ bgl.classList.toggle('blurred',scene.blur>0);
+ stage.dataset.check=scene.check;
+ $('#o-blur').textContent=scene.blur+'px';$('#o-dim').textContent=scene.dim+'%';$('#o-bsat').textContent=scene.bsat+'%';
+ drawHz();
+}
+function drawHz(){
+ const b=bgRec(),real=bgHorizon();
+ stage.classList.toggle('showhz',$('#c-hz').checked&&!!b);
+ hz.classList.toggle('unset',real==null);
+ const y=real!=null?real:clamp(scene.hz,.05,.95);
+ hz.style.top=((1-y)*100)+'%';
+ hz.querySelector('span').textContent=real!=null?'Horizon · eye level':'Drag to set the horizon';
+ $('#hzinfo').textContent=!b?'No background':real!=null?'Set for this background':'Not set: using an estimate';
+}
+function setHorizonFromFrame(yTop){ // yTop: fraction of frame from the top
+ const b=bgRec();if(!b)return;const g=cover(b);
+ b.cal.horizon=clamp((yTop*g.H-g.oy)/g.dh,-.5,1.5);
+ relayout();drawHz();
+}
+hz.addEventListener('pointerdown',e=>{
+ e.preventDefault();e.stopPropagation();hz.setPointerCapture(e.pointerId);
+ const R=stage.getBoundingClientRect();
+ const mv=ev=>setHorizonFromFrame(clamp((ev.clientY-R.top)/R.height,.02,.98));
+ const up=()=>{hz.removeEventListener('pointermove',mv);hz.removeEventListener('pointerup',up);hz.removeEventListener('pointercancel',up);const b=bgRec();if(b)saveRec(b)};
+ mv(e);hz.addEventListener('pointermove',mv);hz.addEventListener('pointerup',up);hz.addEventListener('pointercancel',up);
+});
+hz.addEventListener('keydown',e=>{
+ if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();
+ const y=1-(bgHorizon()??scene.hz);setHorizonFromFrame(clamp(y+(e.key==='ArrowUp'?-1:1)*(e.shiftKey?.02:.005),.02,.98));
+ const b=bgRec();if(b)saveRec(b);
+});
+$('#c-hz').addEventListener('change',drawHz);
+$('#hzclear').addEventListener('click',()=>{const b=bgRec();if(!b)return;b.cal.horizon=null;saveRec(b);relayout();drawHz()});
+
+/* ---------- sprites ---------- */
+function renderStage(){
+ fx.innerHTML='';
+ layer.innerHTML=items.map((it,z)=>{const r=find(it.sid);if(!r)return'';
+  return `<div class="sp" data-u="${it.u}" style="z-index:${z+1}"><div class="sh"></div><div class="fig"><img src="${r.url}" alt="" draggable="false"></div></div>`}).join('');
+ /* One filter per character, all inside the figure's own outline:
+    grade (colour/light/haze) -> inner rim light on the lit side -> grain -> softened alpha edge */
+ fx.innerHTML=items.map(it=>`<filter id="f${it.u}" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">
+  <feComponentTransfer in="SourceGraphic" result="g"><feFuncR type="linear"/><feFuncG type="linear"/><feFuncB type="linear"/></feComponentTransfer>
+  <feOffset in="SourceAlpha" class="ro" result="o"/>
+  <feComposite in="SourceAlpha" in2="o" operator="out" result="edge"/>
+  <feGaussianBlur in="edge" class="rb" result="eb"/>
+  <feComposite in="eb" in2="SourceAlpha" operator="in" result="ebin"/>
+  <feFlood class="rf" result="fc"/>
+  <feComposite in="fc" in2="ebin" operator="in" result="rim"/>
+  <feBlend in="rim" in2="g" mode="screen" result="lit"/>
+  <feColorMatrix in="lit" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0 1" result="op"/>
+  <feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="1" seed="${it.u}" result="n"/>
+  <feColorMatrix in="n" type="matrix" values=".33 .33 .33 0 0  .33 .33 .33 0 0  .33 .33 .33 0 0  0 0 0 0 1" result="ng"/>
+  <feComposite in="op" in2="ng" operator="arithmetic" k1="0" k2="1" class="gn" result="gr"/>
+  <feGaussianBlur in="SourceAlpha" class="sb" result="sa"/>
+  <feComposite in="gr" in2="sa" operator="in"/>
+ </filter>`).join('');
+ items.forEach(applyItem);
+}
+function grade(it){
+ const r=find(it.sid),L=(it.match||it.light||it.haze)?localStats(it):null;
+ const sl=[1,1,1],ic=[0,0,0];
+ if(!L||!r)return{sl,ic};
+ if(it.match||it.light){
+  const aL=it.light/100,aC=it.match/100*.6,Ls=Math.max(.03,r.lum),Lb=Math.max(.02,L.lum);
+  let Lt=Ls+aL*(Lb-Ls);
+  Lt=Math.max(Lt,Math.min(Ls,Lb*1.15),Ls*.6);
+  const k=Math.min(Lt/Ls,1.08);
+  const ct=clamp(1+aL*(L.sd/Math.max(.04,r.sd)-1),.85,1.2);
+  let g=[0,1,2].map(c=>clamp(1+aC*((L.m[c]/Lb)/(Math.max(.01,r.mean[c])/Ls)-1),.88,1.15));
+  const gl=luma(g);g=g.map(v=>v/gl);
+  for(let c=0;c<3;c++){sl[c]=ct*g[c]*k;ic[c]=r.mean[c]*(1-ct)*g[c]*k}
+ }
+ // haze: raise the character's blacks toward the scene's blacks (never darkens)
+ if(it.haze)for(let c=0;c<3;c++){
+  const gd=r.dark[c]*sl[c]+ic[c];
+  const l=clamp(it.haze/100*(L.dark[c]-gd)/Math.max(.05,1-gd),0,.45);
+  sl[c]*=1-l;ic[c]=ic[c]*(1-l)+l;
+ }
+ return{sl,ic};
+}
+function applyItem(it){
+ const el=layer.querySelector(`[data-u="${it.u}"]`);if(!el)return;
+ const r=find(it.sid),b=bgRec();
+ el.style.left=it.x+'%';el.style.bottom=it.y+'%';el.style.height=it.h+'%';
+ el.classList.toggle('on',it.u===sel);
+ el.querySelector('.fig').style.transform=it.flip?'scaleX(-1)':'';
+ const G=grade(it),f=document.getElementById('f'+it.u);
+ if(f){
+  f.querySelectorAll('feFuncR,feFuncG,feFuncB').forEach((e,i)=>{e.setAttribute('slope',G.sl[i].toFixed(3));e.setAttribute('intercept',G.ic[i].toFixed(3))});
+  const px=Math.max(50,el.offsetHeight||500)/700; // effects scale with how big the character is drawn
+  // inner rim: a band just inside the outline on the side facing the scene's brightest light
+  let ux=0,uy=-1;
+  if(b){const g=cover(b),B=box(it);const lx=(b.hi.u*g.dw+g.ox)/g.W*g.W,ly=(b.hi.v*g.dh+g.oy)/g.H*g.H;
+   const vx=lx-B.cx*g.W,vy=ly-(B.y0+B.y1)/2*g.H,m=Math.hypot(vx,vy)||1;ux=vx/m;uy=vy/m;if(it.flip)ux=-ux}
+  const w=clamp((1+it.rim/100*5)*px,.6,12);
+  const hc=b?adj(b.hi.c.map(v=>v/255)):[1,1,1];
+  const lt=hc.map(v=>Math.round((v+(1-v)*.35)*255));
+  const ro=f.querySelector('.ro');ro.setAttribute('dx',(-ux*w).toFixed(2));ro.setAttribute('dy',(-uy*w).toFixed(2));
+  f.querySelector('.rb').setAttribute('stdDeviation',(w*.5).toFixed(2));
+  const rf=f.querySelector('.rf');rf.setAttribute('flood-color',`rgb(${lt})`);rf.setAttribute('flood-opacity',(it.rim/100).toFixed(2));
+  // grain: centred noise added to the colour
+  const gn=f.querySelector('.gn'),amt=it.grain/100*.22;
+  gn.setAttribute('k3',amt.toFixed(3));gn.setAttribute('k4',(-amt/2).toFixed(3));
+  f.querySelector('.sb').setAttribute('stdDeviation',(it.soft/100*1.6*px).toFixed(2));
+ }
+ el.querySelector('img').style.filter=`url(#f${it.u}) brightness(${it.br}%) saturate(${it.sat}%)`;
+ const sh=el.querySelector('.sh'),c=r.cal;
+ sh.style.bottom=((1-(c.feet??1))*100-3.5)+'%';sh.style.opacity=c.feet==null?0:(it.shadow/100).toFixed(2);
+}
+
+/* ---------- auto layout: perspective, height, count, facing ----------
+   Eye-level camera at CAM cm. A character whose feet are at frame height f
+   (from the bottom) appears (horizon - f) * height / CAM tall. */
+function place(it){
+ const r=find(it.sid),B=body(r),Hc=r.cal.height||165;
+ const S=Math.max(.02,(scene.hz-it.f)*Hc/CAM);
+ const h=S/B.bodyV;
+ it.h=+(h*100).toFixed(2);
+ it.y=+((it.f-(1-B.feetV)*h)*100).toFixed(2);
+}
+function relayout(){
+ const autos=items.filter(i=>i.auto);
+ if(!autos.length)return;
+ const n=items.length,W=stage.clientWidth||16,H=stage.clientHeight||9;
+ const maxH=Math.max(...autos.map(i=>find(i.sid).cal.height||165));
+ let vis=.86-Math.min(3,n-1)*.04;
+ // shrink everyone together if the group would not fit side by side
+ const cap=n>1?1/n:.8;let fit=1;
+ for(const it of autos){const r=find(it.sid),B=body(r);const S=vis*(r.cal.height||165)/maxH;const wf=S/B.bodyV*r.ar*H/W*.75;fit=Math.min(fit,cap/wf)}
+ vis*=Math.min(1,fit);
+ const real=bgHorizon(),span=vis*CAM/maxH;
+ let f,Hh;
+ if(real!=null){Hh=real;f=Hh-span}else{f=GROUND;Hh=f+span}
+ // cropped images: step the whole group closer until every cut edge is below the frame
+ const fixed=autos.filter(i=>!i.moved);
+ for(let k=0;k<400;k++){
+  const bad=fixed.some(it=>{const r=find(it.sid);if(r.cal.feet!=null)return false;const B=body(r);const h=(Hh-f)*(r.cal.height||165)/CAM/B.bodyV;return f-(1-B.feetV)*h>.002});
+  if(!bad)break;f-=.01;if(real==null)Hh=f+span;
+ }
+ scene.hz=Hh;
+ const b=bgRec(),side=b&&b.hi.u>.5?-1:1;
+ items.forEach((it,i)=>{
+  if(!it.auto)return;
+  if(!it.moved){it.f=f;it.x=n===1?50+side*8:+(50+(((i+1)/(n+1))*100-50)*.92).toFixed(1)}
+  place(it);
+ });
+ face();
+ autos.forEach(autoLight);
+ items.forEach(applyItem);drawHz();syncSel();
+}
+// characters on the left look right, on the right look left; a lone character looks toward the centre
+function face(){
+ const n=items.length;
+ for(const it of items){
+  if(!it.auto||it.userFlip)continue;
+  const c=find(it.sid).cal;
+  if(c.facing==='front'||c.noflip){it.flip=false;continue}
+  let want=null;
+  if(n===1)want=it.x<50?'right':'left';
+  else if(it.x<47)want='right';else if(it.x>53)want='left';
+  else{const l=items.filter(o=>o.x<it.x).length,rr=items.filter(o=>o.x>it.x).length;want=l>rr?'left':rr>l?'right':null}
+  it.flip=want?c.facing!==want:false;
+ }
+}
+function autoLight(it){
+ const r=find(it.sid),b=bgRec();
+ it.br=100;
+ if(!b){it.match=0;it.light=0;it.rim=0;it.haze=0;it.grain=0;it.soft=0;it.sat=100;it.shadow=r.cal.feet==null?0:40;return}
+ it.match=60;it.light=55;it.sat=105;it.haze=70;it.soft=30;
+ // smoother than the background (e.g. a painting on a photo) -> more grain
+ it.grain=Math.round(clamp(12+(b.det-r.det)*500,5,40));
+ const L=localStats(it)||{lum:.4};
+ const back=adj(b.hi.c.map(v=>v/255));
+ it.rim=Math.round(clamp((luma(back)-L.lum)*150,15,75));
+ it.shadow=r.cal.feet==null?0:(L.lum>.35?45:60);
+}
+function autoMatch(it){it.auto=true;it.moved=false;it.userFlip=false;relayout()}
+
+function addToStage(sid,x){
+ const n=items.length;
+ const it={u:uid++,sid,x:x??clamp(50+(n%2?1:-1)*Math.ceil(n/2)*22,8,92),y:3,h:78,f:GROUND,flip:false,...LOOK,auto:false,moved:x!=null,userFlip:false};
+ items.push(it);sel=it.u;renderStage();
+ if($('#c-autoadd').checked)it.auto=true;
+ relayout();
+ refreshAll();
+}
+function select(u){sel=u;items.forEach(applyItem);syncSel()}
+const SL=['h','light','match','br','sat','haze','rim','grain','soft','shadow'];
+function syncSel(){
+ const it=item(sel);$('#selset').disabled=!it;
+ if(!it){$('#selname').textContent='Click a character on stage to adjust it.';SL.forEach(k=>$('#o-'+k).textContent='');return}
+ const r=find(it.sid);
+ $('#selname').innerHTML=esc(r.cal.name||r.name)+(r.cal.name?` · ${fmtH(r.cal.height)}`:'')+(it.auto?'<span class="tag">auto</span>':'')+(!r.cal.ok?'<span class="tag" style="background:var(--eye)">not calibrated</span>':'');
+ SL.forEach(k=>{$('#s-'+k).value=Math.round(it[k]);$('#o-'+k).textContent=Math.round(it[k])+'%'});
+ $('#s-flip').checked=it.flip;
+}
+function status(){
+ const r=bgRec();
+ $('#status').innerHTML=`Background: <b>${r?esc(r.name):'none'}</b> · <b>${items.length}</b> on stage`;
+}
+function refreshAll(){items.forEach(applyItem);renderLib();syncSel();status();drawHz()}
+
+/* ---------- interactions: stage ---------- */
+layer.addEventListener('pointerdown',e=>{
+ const el=e.target.closest('.sp');if(!el){select(null);return}
+ const it=item(el.dataset.u);select(it.u);
+ const R=stage.getBoundingClientRect(),sx=e.clientX,sy=e.clientY,ox=it.x,oy=it.y,of=it.f;
+ el.setPointerCapture(e.pointerId);
+ const mv=ev=>{
+  const dx=(ev.clientX-sx)/R.width*100,dy=-(ev.clientY-sy)/R.height;
+  it.x=clamp(ox+dx,-30,130);it.moved=true;
+  if(it.auto){it.f=Math.min(of+dy,scene.hz-.06);place(it)}else it.y=clamp(oy+dy*100,-80,90);
+  applyItem(it);
+ };
+ const up=()=>{el.removeEventListener('pointermove',mv);el.removeEventListener('pointerup',up);el.removeEventListener('pointercancel',up);if(it.auto)relayout()};
+ el.addEventListener('pointermove',mv);el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);
+ e.preventDefault();
+});
+layer.addEventListener('wheel',e=>{
+ const el=e.target.closest('.sp');if(!el)return;e.preventDefault();
+ const it=item(el.dataset.u);select(it.u);it.h=Math.round(clamp(it.h-e.deltaY*.04,10,250));it.auto=false;applyItem(it);syncSel();
+},{passive:false});
+
+/* ---------- interactions: libraries ---------- */
+for(const k of['bg','sp']){
+ const lb=$('#lib-'+k);
+ const act=e=>{
+  const del=e.target.closest('[data-del]');
+  if(del){e.stopPropagation();removeRec(del.dataset.del);return}
+  const ed=e.target.closest('[data-cal]');
+  if(ed){e.stopPropagation();openCal(find(ed.dataset.cal));return}
+  const th=e.target.closest('.th');if(!th)return;
+  k==='bg'?setBg(th.dataset.id):addToStage(th.dataset.id);
+ };
+ lb.addEventListener('click',act);
+ lb.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList.contains('th')){e.preventDefault();act(e)}});
+ $('#f-'+k).addEventListener('change',async e=>{
+  const added=[];
+  for(const f of e.target.files){const r=await addFile(f,k);if(r)added.push(r)}
+  e.target.value='';
+  afterImport(added);
+ });
+}
+// new backgrounds switch the scene; new characters go on stage, then the calibration dialog opens for each
+function afterImport(added,x){
+ const bgs=added.filter(r=>r.kind==='bg'),sps=added.filter(r=>r.kind==='sp');
+ if(bgs[0])setBg(bgs[0].id);
+ sps.forEach(r=>addToStage(r.id,x));
+ if(sps.length&&$('#c-calimp').checked)queueCal(sps);
+ refreshAll();
+}
+function removeRec(id){
+ const r=find(id);if(!r)return;
+ lib[r.kind]=lib[r.kind].filter(x=>x.id!==id);
+ if(r.kind==='bg'&&scene.bg===id)setBg(lib.bg[0]?.id||null);
+ if(r.kind==='sp'){items=items.filter(i=>i.sid!==id);if(!item(sel))sel=null;renderStage();relayout()}
+ dbDel(id);refreshAll();
+}
+$('#clearbg').addEventListener('click',()=>setBg(null));
+
+/* ---------- drag & drop files ---------- */
+let dragN=0;
+addEventListener('dragenter',e=>{if([...e.dataTransfer.types].includes('Files')){dragN++;document.body.classList.add('drag')}});
+addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;document.body.classList.remove('drag')}});
+addEventListener('dragover',e=>{e.preventDefault();document.querySelectorAll('.lib').forEach(l=>l.classList.toggle('over',l.contains(e.target)))});
+addEventListener('drop',async e=>{
+ e.preventDefault();dragN=0;document.body.classList.remove('drag');document.querySelectorAll('.lib').forEach(l=>l.classList.remove('over'));
+ if($('#cal').open)return;
+ const lb=e.target.closest('.lib'),forced=lb?lb.dataset.k:null,onStage=stage.contains(e.target);
+ const R=stage.getBoundingClientRect();
+ const added=[];
+ for(const f of e.dataTransfer.files){const r=await addFile(f,forced);if(r)added.push(r)}
+ afterImport(added,onStage?clamp((e.clientX-R.left)/R.width*100,5,95):undefined);
+});
+
+/* ---------- selected controls ---------- */
+SL.forEach(k=>$('#s-'+k).addEventListener('input',e=>{const it=item(sel);if(!it)return;it[k]=+e.target.value;it.auto=false;$('#o-'+k).textContent=it[k]+'%';applyItem(it)}));
+$('#s-flip').addEventListener('change',e=>{const it=item(sel);if(it){it.flip=e.target.checked;it.userFlip=true;applyItem(it)}});
+$('#resetlook').addEventListener('click',()=>{const it=item(sel);if(it){Object.assign(it,LOOK);it.auto=false;applyItem(it);syncSel()}});
+$('#auto').addEventListener('click',()=>{const it=item(sel);if(it)autoMatch(it)});
+$('#calsel').addEventListener('click',()=>{const it=item(sel);if(it)openCal(find(it.sid))});
+const move=d=>{const i=items.findIndex(x=>x.u===sel);const j=i+d;if(i<0||j<0||j>=items.length)return;[items[i],items[j]]=[items[j],items[i]];renderStage()};
+$('#fwd').addEventListener('click',()=>move(1));
+$('#back').addEventListener('click',()=>move(-1));
+$('#dup').addEventListener('click',()=>{const it=item(sel);if(!it)return;const c={...it,u:uid++,x:clamp(it.x+12,0,100)};items.push(c);sel=c.u;renderStage();relayout();refreshAll()});
+const delSel=()=>{items=items.filter(i=>i.u!==sel);sel=null;renderStage();relayout();refreshAll()};
+$('#del').addEventListener('click',delSel);
+
+/* ---------- scene controls ---------- */
+$('#c-aspect').addEventListener('change',e=>{scene.aspect=e.target.value;applyScene();requestAnimationFrame(()=>{relayout();items.forEach(applyItem)})});
+[['blur','blur'],['dim','dim'],['bsat','bsat']].forEach(([id,k])=>$('#c-'+id).addEventListener('input',e=>{scene[k]=+e.target.value;applyScene();items.forEach(applyItem)}));
+$('#c-check').addEventListener('change',e=>{scene.check=e.target.value;applyScene()});
+$('#c-clean').addEventListener('change',e=>stage.classList.toggle('clean',e.target.checked));
+let rw=0;const ro=new ResizeObserver(()=>{applyScene();const w=stage.clientWidth;if(Math.abs(w-rw)>2){rw=w;relayout()}items.forEach(applyItem)});ro.observe(stage);
+
+const raw=$('#raw');
+const on=()=>stage.classList.add('raw'),off=()=>stage.classList.remove('raw');
+raw.addEventListener('pointerdown',on);['pointerup','pointerleave','pointercancel'].forEach(t=>raw.addEventListener(t,off));
+raw.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();on()}});
+raw.addEventListener('keyup',off);
+
+addEventListener('keydown',e=>{
+ if($('#cal').open||e.target.closest('input,select,textarea,.hz')||e.ctrlKey||e.metaKey||e.altKey)return;
+ if(e.key==='['||e.key===']'){
+  if(!lib.bg.length)return;const i=lib.bg.findIndex(r=>r.id===scene.bg);
+  setBg(lib.bg[(i+(e.key===']'?1:-1)+lib.bg.length)%lib.bg.length].id);return;
+ }
+ const it=item(sel);if(!it||e.target.closest('button,.th'))return;
+ const s=e.shiftKey?5:1;let hit=true;
+ if(e.key==='ArrowLeft'){it.x-=s;it.moved=true}else if(e.key==='ArrowRight'){it.x+=s;it.moved=true}
+ else if(e.key==='ArrowUp'||e.key==='ArrowDown'){const d=(e.key==='ArrowUp'?1:-1)*s;it.moved=true;if(it.auto){it.f=Math.min(it.f+d/100,scene.hz-.06);place(it)}else it.y+=d}
+ else if(e.key==='f'||e.key==='F'){it.flip=!it.flip;it.userFlip=true}
+ else if(e.key==='+'||e.key==='='){it.h=clamp(it.h+2,10,250);it.auto=false}
+ else if(e.key==='-'){it.h=clamp(it.h-2,10,250);it.auto=false}
+ else if(e.key==='Delete'||e.key==='Backspace'){delSel();e.preventDefault();return}
+ else if(e.key==='Escape')select(null);
+ else hit=false;
+ if(hit){e.preventDefault();applyItem(it);syncSel()}
+});
+
+/* ---------- calibration dialog ---------- */
+const dlg=$('#cal'),cimg=$('#calimg');
+let calQ=[],calRec=null,D=null;
+function parseH(s){
+ s=String(s).trim().toLowerCase().replace(/[’′]/g,"'").replace(/[”″]/g,'"');let m;
+ if(m=s.match(/^(\d+(?:\.\d+)?)\s*cm$/))return+m[1];
+ if(m=s.match(/^(\d)\s*(?:'|ft|feet)\s*(\d{1,2}(?:\.\d+)?)?\s*(?:"|in|inches)?$/))return Math.round((+m[1]*12+(+m[2]||0))*2.54);
+ if(m=s.match(/^(\d+(?:\.\d+)?)$/)){const v=+m[1];return v<10?Math.round(v*30.48):v}
+ return null;
+}
+function fmtH(cm){const i=Math.round(cm/2.54);return `${Math.round(cm)} cm (${Math.floor(i/12)}′${i%12}″)`}
+function knownNames(){return[...new Map(lib.sp.filter(r=>r.cal.name).map(r=>[r.cal.name.toLowerCase(),r.cal])).values()]}
+function queueCal(recs){calQ.push(...recs);if(!dlg.open)nextCal()}
+function nextCal(){const r=calQ.shift();if(r)openCal(r);else if(dlg.open)dlg.close()}
+function openCal(rec){
+ if(!rec||rec.kind!=='sp')return;
+ calRec=rec;D={...rec.cal};
+ $('#calpic').src=rec.url;
+ $('#calfile').textContent=rec.name+(calQ.length?` · ${calQ.length} more after this`:'');
+ $('#k-nofeet').checked=D.feet==null;
+ $('#k-name').value=D.name||'';
+ $('#k-height').value=D.name||D.ok?fmtH(D.height).split(' (')[0].replace(' cm','cm'):'';
+ $('#names').innerHTML=knownNames().map(c=>`<option value="${esc(c.name)}">${esc(fmtH(c.height))}</option>`).join('');
+ (document.querySelector(`#k-${D.facing||'front'}`)||$('#k-front')).checked=true;
+ $('#k-noflip').checked=!!D.noflip;
+ $('#k-save').textContent=calQ.length?'Save and next':'Save';
+ showH();
+ if(!dlg.open)dlg.showModal();
+ drawCal();
+}
+function showH(){const v=parseH($('#k-height').value);$('#k-hout').textContent=$('#k-height').value.trim()?(v&&v>=50&&v<=260?'= '+fmtH(v):'Try 5\'6" or 168 cm'):'Blank uses 165 cm (5′5″)'}
+function drawCal(){
+ if(!D)return;
+ const nofeet=$('#k-nofeet').checked;
+ const set=(l,v)=>{const e=cimg.querySelector(`.ln[data-l=${l}]`);e.style.top=(v*100)+'%';e.setAttribute('aria-valuenow',Math.round(v*100))};
+ set('top',D.top);set('eyes',D.eyes);
+ const feetEl=cimg.querySelector('.ln[data-l=feet]');feetEl.style.display=nofeet?'none':'';
+ if(!nofeet)set('feet',D.feet);
+ const head=Math.max(.005,2*(D.eyes-D.top));
+ let t='';for(let k=1;k<=10;k++){const v=D.top+k*head;if(v>1.001)break;t+=`<div class="tick${nofeet?' est':''}" style="top:${v*100}%"><b>${k}</b></div>`}
+ $('#ruler').innerHTML=`<div class="tick" style="top:${D.top*100}%"><b>0</b></div>`+t;
+ const R=$('#calread');
+ if(nofeet){
+  const below=(D.top+head*HEADS-1);
+  R.innerHTML=below<0
+   ?`Head is <b>${(head*100).toFixed(1)}%</b> of the image, so at ${HEADS} heads tall the feet would land <b>inside</b> the image. Check the eye line, or untick "Feet aren't in this image".`
+   :`Head is <b>${(head*100).toFixed(1)}%</b> of the image. Feet are estimated at ${HEADS} heads, <b>${(below*100).toFixed(0)}%</b> of the image below the bottom edge. In scenes this image stands closer to the camera so the cut edge stays out of frame.`;
+ }else{
+  const hd=(D.feet-D.top)/head;
+  const note=hd<4.5?'very stylized (chibi range)':hd<6.5?'stylized proportions':hd<8.5?'realistic adult proportions':'unusually long: check the eye line';
+  R.innerHTML=`Body is <b>${hd.toFixed(1)} heads</b> tall: ${note}. Realistic adults are about 7–8 heads.`;
+ }
+}
+cimg.addEventListener('pointerdown',e=>{
+ const ln=e.target.closest('.ln');if(!ln)return;e.preventDefault();
+ const l=ln.dataset.l,img=$('#calpic');ln.setPointerCapture(e.pointerId);
+ const mv=ev=>{const R=img.getBoundingClientRect();moveLine(l,(ev.clientY-R.top)/R.height)};
+ const up=()=>{ln.removeEventListener('pointermove',mv);ln.removeEventListener('pointerup',up);ln.removeEventListener('pointercancel',up)};
+ ln.addEventListener('pointermove',mv);ln.addEventListener('pointerup',up);ln.addEventListener('pointercancel',up);
+});
+cimg.addEventListener('keydown',e=>{
+ const ln=e.target.closest('.ln');if(!ln||(e.key!=='ArrowUp'&&e.key!=='ArrowDown'))return;e.preventDefault();
+ const l=ln.dataset.l;moveLine(l,D[l]+(e.key==='ArrowUp'?-1:1)*(e.shiftKey?.02:.003));
+});
+function moveLine(l,v){
+ v=clamp(v,0,1);
+ if(l==='top')D.top=clamp(v,0,D.eyes-.005);
+ else if(l==='eyes')D.eyes=clamp(v,D.top+.005,(D.feet??1)-.03);
+ else D.feet=clamp(v,D.eyes+.03,1);
+ drawCal();
+}
+$('#k-nofeet').addEventListener('change',e=>{
+ if(e.target.checked)D.feet=null;
+ else{const head=2*(D.eyes-D.top);D.feet=clamp(D.top+head*HEADS,D.eyes+.05,.99)}
+ drawCal();
+});
+$('#k-height').addEventListener('input',showH);
+$('#k-name').addEventListener('input',e=>{
+ const k=knownNames().find(c=>c.name.toLowerCase()===e.target.value.trim().toLowerCase());
+ if(k){$('#k-height').value=Math.round(k.height)+'cm';showH()}
+});
+$('#k-save').addEventListener('click',()=>{
+ const hv=parseH($('#k-height').value);
+ const name=$('#k-name').value.trim();
+ const height=hv&&hv>=50&&hv<=260?hv:165;
+ calRec.cal={...D,feet:$('#k-nofeet').checked?null:D.feet,name,height,
+  facing:(document.querySelector('input[name=k-face]:checked')||{}).value||'front',noflip:$('#k-noflip').checked,ok:true};
+ saveRec(calRec);
+ // height belongs to the character, so every image with the same name follows it
+ if(name)for(const r of lib.sp)if(r!==calRec&&r.cal.name.toLowerCase()===name.toLowerCase()&&r.cal.height!==height){r.cal.height=height;saveRec(r)}
+ relayout();refreshAll();nextCal();
+});
+$('#k-skip').addEventListener('click',nextCal);
+dlg.addEventListener('close',()=>{calQ=[];D=null;calRec=null});
+
+/* ---------- sample art ---------- */
+const PARK=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3a268"/><stop offset=".65" stop-color="#fcdca3"/></linearGradient><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#83a95c"/><stop offset="1" stop-color="#4a7438"/></linearGradient><radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff6d8"/><stop offset=".4" stop-color="#ffe7a8" stop-opacity=".9"/><stop offset="1" stop-color="#ffd68a" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#s)"/><circle cx="1190" cy="440" r="260" fill="url(#sun)"/><path d="M0 540 Q260 440 560 520 T1100 500 T1600 480 V900 H0Z" fill="#a9b989" opacity=".75"/><g fill="#7d9a62" opacity=".8"><circle cx="980" cy="500" r="60"/><circle cx="1040" cy="510" r="48"/><circle cx="1460" cy="480" r="70"/></g><path d="M0 640 Q420 560 820 630 T1600 600 V900 H0Z" fill="url(#g)"/><path d="M690 900 Q760 760 812 640 L858 640 Q910 760 1050 900Z" fill="#e6cb98"/><g fill="#5b3b26"><rect x="232" y="560" width="26" height="140"/><rect x="1352" y="560" width="22" height="120"/></g><g fill="#3f6d34"><circle cx="245" cy="520" r="120"/><circle cx="160" cy="580" r="80"/><circle cx="330" cy="570" r="85"/><circle cx="1362" cy="520" r="95"/><circle cx="1300" cy="565" r="65"/></g><g fill="#5f8f48"><circle cx="210" cy="480" r="62"/><circle cx="1335" cy="490" r="45"/></g><g fill="#6b4a33"><rect x="470" y="690" width="190" height="16" rx="4"/><rect x="470" y="660" width="190" height="12" rx="4"/><rect x="482" y="706" width="10" height="44"/><rect x="638" y="706" width="10" height="44"/></g></svg>`;
+const ROOM=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2440"/><stop offset="1" stop-color="#2d3a5f"/></linearGradient><radialGradient id="l" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffcf7a" stop-opacity=".75"/><stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient><linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1430"/><stop offset="1" stop-color="#26315c"/></linearGradient></defs><rect width="1600" height="900" fill="url(#w)"/><rect x="980" y="120" width="420" height="440" rx="8" fill="#141a2e"/><rect x="1000" y="140" width="380" height="400" fill="url(#n)"/><circle cx="1270" cy="240" r="40" fill="#e9edf7"/><path d="M1000 470 L1080 420 L1150 450 L1230 400 L1380 460 V540 H1000Z" fill="#0b1024"/><rect x="1186" y="140" width="8" height="400" fill="#141a2e"/><rect x="0" y="690" width="1600" height="210" fill="#3a2c27"/><rect x="0" y="680" width="1600" height="14" fill="#241b18"/><circle cx="330" cy="420" r="300" fill="url(#l)"/><rect x="318" y="430" width="24" height="260" fill="#2a2320"/><path d="M260 330 H400 L370 430 H290Z" fill="#f1c27a"/><rect x="250" y="680" width="160" height="14" rx="7" fill="#2a2320"/><rect x="520" y="560" width="300" height="20" rx="6" fill="#4b3a33"/><rect x="540" y="580" width="16" height="110" fill="#3d2f2a"/><rect x="784" y="580" width="16" height="110" fill="#3d2f2a"/><rect x="590" y="520" width="70" height="40" rx="4" fill="#7c5a4c"/></svg>`;
+const GIRL=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 1000"><path d="M118 180 Q96 56 200 46 Q306 56 286 182 L304 430 Q200 452 96 430Z" fill="#8a3b22"/><rect x="146" y="712" width="40" height="236" rx="18" fill="#efc4a2"/><rect x="214" y="712" width="40" height="236" rx="18" fill="#e8b996"/><ellipse cx="164" cy="952" rx="36" ry="17" fill="#2b2b33"/><ellipse cx="236" cy="952" rx="36" ry="17" fill="#2b2b33"/><path d="M112 552 H288 L326 726 Q200 748 74 726Z" fill="#2f3654"/><path d="M200 560 L326 726 Q260 740 200 742Z" fill="#262c45"/><path d="M96 318 L72 528 Q70 556 92 558 L134 370Z" fill="#f2cba9"/><path d="M304 318 L328 528 Q330 556 308 558 L266 370Z" fill="#e6b897"/><path d="M128 300 Q200 278 272 300 L290 560 H110Z" fill="#4f7fd6"/><path d="M200 290 Q240 292 272 300 L290 560 H200Z" fill="#4572c6"/><path d="M96 312 Q110 292 140 296 L132 380 L100 372Z" fill="#4f7fd6"/><path d="M304 312 Q290 292 260 296 L268 380 L300 372Z" fill="#4572c6"/><rect x="180" y="250" width="40" height="52" fill="#e9bc99"/><ellipse cx="200" cy="186" rx="78" ry="92" fill="#f6d2b5"/><path d="M122 172 Q128 84 200 84 Q278 86 280 176 Q252 118 202 124 Q160 120 122 172Z" fill="#a24a2b"/><path d="M200 84 Q278 86 280 176 Q262 140 236 128Z" fill="#8f3f24"/><ellipse cx="172" cy="196" rx="9" ry="12" fill="#3b2a24"/><ellipse cx="228" cy="196" rx="9" ry="12" fill="#3b2a24"/><circle cx="175" cy="191" r="3" fill="#fff"/><circle cx="231" cy="191" r="3" fill="#fff"/><ellipse cx="158" cy="226" rx="13" ry="7" fill="#f3a79a" opacity=".5"/><ellipse cx="242" cy="226" rx="13" ry="7" fill="#f3a79a" opacity=".5"/><path d="M186 238 Q200 248 214 238" stroke="#b5655a" stroke-width="4" fill="none" stroke-linecap="round"/></svg>`;
+const sampleFile=(svg,name)=>new File([svg],name,{type:'image/svg+xml'});
+
+/* ---------- boot ---------- */
+(async()=>{
+ applyScene();
+ db=await dbOpen();
+ const all=db?await dbAll():[];
+ const saved=all.filter(s=>s.kind!=='meta');
+ saved.sort((a,b)=>(a.t||0)-(b.t||0));
+ for(const s of saved)await addFile(s.blob instanceof File?s.blob:new File([s.blob],s.name,{type:s.blob.type}),s.kind,{id:s.id,cal:s.cal,t:s.t});
+ if(!saved.length){
+  await addFile(sampleFile(PARK,'Sample park.svg'),'bg',{sample:true});
+  await addFile(sampleFile(ROOM,'Sample evening room.svg'),'bg',{sample:true});
+  await addFile(sampleFile(GIRL,'Sample character.svg'),'sp',{sample:true,cal:{top:.046,eyes:.196,feet:.969,facing:'front',noflip:false,name:'Sample',height:165,ok:true}});
+ }
+ if(lib.bg[0])setBg(lib.bg[0].id);
+ if(lib.sp[0])addToStage(lib.sp[0].id);
+ refreshAll();
+})();
+}
+</script>
+</body>
+</html>
