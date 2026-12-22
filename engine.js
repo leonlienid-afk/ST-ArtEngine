@@ -132,7 +132,7 @@ const CSS = `
 .aes[data-motion=on] .aes-bg{scale:calc(1.03 + .015*var(--aes-m));--d:calc(.45%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
 .aes[data-motion=on] .aes-layer{--d:calc(1.1%*var(--aes-m));animation:aes-drift 26s ease-in-out infinite alternate}
 .aes[data-motion=on] .aes-cam.settle{animation:aes-settle 2.8s cubic-bezier(.2,.6,.3,1)}
-.aes-cam{translate:var(--lean,0) 0;transition:translate 1.6s cubic-bezier(.3,.1,.3,1),transform 2.6s cubic-bezier(.45,.05,.25,1)}
+.aes-cam{translate:var(--lean,0) 0;transition:translate 1.6s cubic-bezier(.3,.1,.3,1),transform var(--mv,2.6s) var(--mve,cubic-bezier(.45,.05,.25,1))}
 @keyframes aes-talk{0%,100%{translate:0 0}20%{translate:0 -.5%}35%{translate:0 .1%}55%{translate:0 -.35%}70%{translate:0 0}85%{translate:0 -.25%}}
 .aes[data-motion=on] .aes-sp.talk .aes-fig{animation:aes-talk 1.15s ease-in-out infinite}
 @keyframes aes-leave{to{opacity:0;translate:var(--to,0) 0}}
@@ -233,7 +233,9 @@ export class Stage {
         const cam = this.$('.aes-cam'), items = this.items, n = items.length;
         const close = this.scene.shot === 'close' && (this.scene.motion ?? 'subtle') !== 'off' && (n === 1 || n === 2) && this.scene.sel == null && !this.hzOn;
         let z = 1, tx = 0, ty = 0;
-        if (close) {
+        const aim = this.aim();
+        if (aim) ({ z, tx, ty } = aim);
+        else if (close) {
             const bx = items.map(it => this.box(it));
             const top = Math.min(...bx.map(b => b.y0)) - .06, cut = Math.max(...bx.map(b => b.y0 + (b.y1 - b.y0) * .55));
             const x0 = Math.min(...bx.map(b => b.x0)), x1 = Math.max(...bx.map(b => b.x1));
@@ -244,6 +246,26 @@ export class Stage {
             ty = clamp(-oy - z * (top - oy), -(z - 1) * (1 - oy), (z - 1) * oy);
         }
         cam.style.transform = z > 1.05 ? `translate(${(tx * 100).toFixed(2)}%,${(ty * 100).toFixed(2)}%) scale(${z.toFixed(3)})` : 'translate(0%,0%) scale(1)';
+    }
+    /** Director cam (pop-out): glide to part of one or more characters over `ms`, or back to the scene's own shot with null.
+        step: { keys, part: [from, to] of the visible figure (0 = top of the head, 1 = lowest visible point), inset: covered at the bottom } */
+    direct(step, ms, pan) {
+        const st = this.$('.aes-cam').style;
+        this.step = step;
+        if (ms) st.setProperty('--mv', Math.round(ms) + 'ms'); else st.removeProperty('--mv');
+        if (pan) st.setProperty('--mve', 'cubic-bezier(.4,0,.6,1)'); else st.removeProperty('--mve');
+        this.frameShot();
+    }
+    aim() {
+        const s = this.step, bx = s ? this.items.filter(it => s.keys.includes(it.key)).map(it => this.box(it)) : [];
+        if (!bx.length) return null;
+        const at = (b, f) => b.y0 + (Math.min(1, b.y1) - b.y0) * f;
+        const top = Math.min(...bx.map(b => at(b, s.part[0]))), end = Math.max(...bx.map(b => at(b, s.part[1])));
+        const x0 = Math.min(...bx.map(b => b.x0)), x1 = Math.max(...bx.map(b => b.x1)), room = 1 - (s.inset || 0);
+        const z = clamp(Math.min(room / Math.max(.05, end - top), 1 / Math.max(.05, (x1 - x0) * .75)), 1, 2.4);
+        const ox = .5, oy = .85; // .aes-cam's transform-origin
+        return { z, tx: clamp(.5 - ox - z * ((x0 + x1) / 2 - ox), -(z - 1) * (1 - ox), (z - 1) * ox),
+            ty: clamp(room / 2 - oy - z * ((top + end) / 2 - oy), -(z - 1) * (1 - oy), (z - 1) * oy) };
     }
     cover() {
         const { W, H } = this.size(), ar = this.bgA?.ar || 16 / 9;

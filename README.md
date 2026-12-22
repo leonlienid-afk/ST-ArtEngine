@@ -25,6 +25,7 @@ Open it from the extensions (wand) menu → **Art Engine**. It floats over Silly
 - **Talking and leaning in:** while a reply streams in, its character moves gently as if speaking, and the camera leans a little toward whoever is talking. Characters who leave the stage walk out toward the nearer edge.
 - **Camera direction:** a new place or a new arrival gets a wide shot. Once one or two characters are in conversation, the camera moves in, and it pulls back when others join. It stays wide while a character is selected for adjusting. Turn it off with **Camera moves in for conversations**; it also needs Motion on.
 - **Light:** a soft glow comes from the brightest spot in the background, ground shadows fall away from that light, and a character dragged further back turns slightly hazier and softer. A film finish (vignette and fine grain) ties the picture together. The glow and the finish strength are in settings.
+- **Director cam in the pop-out:** now and then the camera glides in, pans slowly up or down a character, or pushes in or pulls out from the face. With several characters it also pans across the group, and otherwise favors whoever is speaking. About half the time you see the full stage. Using the mouse in the window brings the full stage back at once, and the camera waits until the mouse has been still for 10 seconds. A new background, arrival or outfit is always shown in full first. While it's on, it replaces the conversation close-up in the pop-out. Turn it off with **Director cam**; it also needs Motion on.
 - **Close-ups in the pop-out:** scroll to zoom in toward the mouse, up to 4×, and move the mouse to look around. Leaving the window, Esc or 0 springs back to the full shot.
 - **Speaker focus:** whoever spoke last steps forward a touch and the others dim a little. In group chats, the focus moves as soon as the next member is picked to reply. It can be turned off in settings.
 - **Full scenes:** images that aren't transparent still work. They're shown on their own, without a background.
@@ -49,7 +50,7 @@ https://github.com/leonlienid-afk/ST-ArtEngine
 
 ## Visual novel mode
 
-The popped-out stage shows each reply in a text box, one beat at a time. Narration appears as captions. Spoken lines get a name plate, and that character is highlighted and framed while you read. The wording is never changed, and no extra AI requests are made.
+The popped-out stage shows each reply in a text box, one beat at a time. Narration appears as captions. Spoken lines get a name plate, and that character is highlighted while you read (and framed, if the director cam is off). The wording is never changed, and no extra AI requests are made.
 
 - **Go on:** click, Space or the right arrow. The first press finishes a line that's still typing.
 - **Go back:** the left arrow, within the current reply.

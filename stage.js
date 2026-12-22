@@ -1,6 +1,7 @@
 // Pop-out stage window: shows the scene the SillyTavern tab sends over a BroadcastChannel.
 // It never writes SillyTavern settings; it only displays.
 import { Stage } from './engine.js';
+import { Director } from './director.js';
 
 const stage = new Stage(document.getElementById('stage'), { emptyText: 'Nothing on stage yet. Pick a background or open a chat with a linked character.' });
 const status = document.getElementById('status');
@@ -46,6 +47,7 @@ addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') fs(); });
    Leaving the window, Esc or 0 springs back to the full shot. */
 const root = document.getElementById('stage'), chip = document.getElementById('zoom');
 const MAXZ = 4;
+let seenX = null, seenY = null;
 let zoom = 1, shown = 1, mx = .5, my = .5, sx = .5, sy = .5, raf = 0;
 const frame = () => {
     // ease toward the target so zooming and looking around glide
@@ -70,8 +72,13 @@ addEventListener('wheel', e => {
     if (zoom === 1) { sx = mx; sy = my; } // start the zoom right where the mouse is
     setZoom(zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? .05 : .0015)));
 }, { passive: false });
-addEventListener('mousemove', e => { mx = e.clientX / innerWidth; my = e.clientY / innerHeight; if (zoom > 1) kick(); });
-document.documentElement.addEventListener('mouseleave', reset);
+addEventListener('mousemove', e => {
+    // browsers also send a mousemove when the page moves under a resting mouse; that isn't the mouse in use
+    if (e.screenX !== seenX || e.screenY !== seenY) { seenX = e.screenX; seenY = e.screenY; director.touch(); }
+    mx = e.clientX / innerWidth; my = e.clientY / innerHeight; if (zoom > 1) kick();
+});
+for (const t of ['mousedown', 'wheel']) addEventListener(t, () => director.touch(), { passive: true });
+document.documentElement.addEventListener('mouseleave', () => { reset(); director.leave(); });
 addEventListener('blur', reset);
 addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === '0') reset(); });
 addEventListener('resize', kick);
@@ -86,15 +93,21 @@ const CPS = 55; // letters typed per second
 const lenOf = b => b.runs.reduce((n, r) => n + r.t.length + 1, 0);
 const typing = () => { const b = vn.beats[vn.i]; return !!b && vn.n < lenOf(b); };
 
-/** The scene as sent, or as the current beat calls for. */
+const director = new Director(stage, {
+    busy: () => zoom > 1,
+    inset: () => box.hidden ? 0 : Math.min(.4, 1 - box.getBoundingClientRect().top / innerHeight),
+});
+const put = sc => { stage.set(sc); director.update(sc); };
+/** The scene as sent, or as the current beat calls for. With the director cam on, close shots are its job,
+    so between its moves the full stage is shown. */
 function show() {
     if (!base) return;
-    const b = vn.on && vn.beats[vn.i];
-    if (!b) { stage.set(base); return; }
+    const b = vn.on && vn.beats[vn.i], own = base.director && base.motion !== 'off' && !still.matches;
+    if (!b) { put(own ? { ...base, shot: 'wide' } : base); return; }
     const line = b.k === 'say';
     // captions keep the shot they follow, so the camera isn't going in and out all the time
     const opened = vn.beats.slice(0, vn.i + 1).some(x => x.k === 'say');
-    stage.set({ ...base, speaker: line ? b.who : null, talking: line && typing() ? b.who : null, shot: base.camera && opened ? 'close' : 'wide' });
+    put({ ...base, speaker: line ? b.who : null, talking: line && typing() ? b.who : null, shot: !own && base.camera && opened ? 'close' : 'wide' });
 }
 function setVn(m) {
     const was = vn.beats, same = m.key === vn.key && m.on === vn.on;

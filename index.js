@@ -13,7 +13,7 @@ const DEFAULTS = {
     ai: { on: true, mode: 'tag', depth: 1 },
     vn: { on: true, linesOnly: false },
     chars: {}, bgs: [],
-    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, lockCast: false, motion: 'subtle', focus: true, bloom: true, finish: 50, camera: true },
+    scene: { bg: null, blur: 4, cast: [], pos: {}, flip: {}, lockBg: false, lockOutfit: {}, lockCast: false, motion: 'subtle', focus: true, bloom: true, finish: 50, camera: true, director: true },
     layout: null, view: 'stage', gid: null,
 };
 const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' };
@@ -133,7 +133,7 @@ function buildScene() {
         cast.push({ key: cid, url: abs(img.path), height: c.height || DEFAULT_HEIGHT, cal: img.cal || null, look: img.look || {}, pos: S.scene.pos[cid] || null, flip: S.scene.flip[cid] ?? null });
     }
     return { bg: bg ? { url: abs(bg.path), horizon: bg.horizon ?? null } : null, blur: S.scene.blur ?? 4, cast, motion: S.scene.motion || 'subtle', focus: S.scene.focus !== false, speaker, talking,
-        bloom: S.scene.bloom !== false, finish: S.scene.finish ?? 50, shot: S.scene.camera !== false ? shot : 'wide', camera: S.scene.camera !== false };
+        bloom: S.scene.bloom !== false, finish: S.scene.finish ?? 50, shot: S.scene.camera !== false ? shot : 'wide', camera: S.scene.camera !== false, director: S.scene.director !== false };
 }
 
 /* ---------- who's speaking (for speaker focus) ---------- */
@@ -1401,6 +1401,7 @@ function addUi() {
             <select id="ae_motion" class="text_pole"><option value="off">Off</option><option value="subtle">Subtle</option><option value="lively">Lively</option></select>
             <label class="checkbox_label"><input type="checkbox" id="ae_focus"> Highlight who's speaking (the others dim a little)</label>
             <label class="checkbox_label" title="With one or two characters on stage. New places and arrivals get a wide shot first. Needs Motion on."><input type="checkbox" id="ae_cam"> Camera moves in for conversations</label>
+            <label class="checkbox_label" title="Now and then the camera glides in, pans slowly over a character or across the group, and pulls back. Moving the mouse in the pop-out brings back the full view. Replaces the conversation close-up there. Needs Motion on."><input type="checkbox" id="ae_director"> Director cam: slow zooms and pans on the popped-out stage</label>
             <label class="checkbox_label"><input type="checkbox" id="ae_bloom"> Glow from bright lights in the background</label>
             <label>Film finish (vignette and grain): <span id="ae_finv"></span><input type="range" id="ae_fin" min="0" max="100" step="5"></label>
             <hr>
@@ -1433,6 +1434,7 @@ function addUi() {
     $('#ae_motion').val(S.scene.motion || 'subtle').on('change', e => { S.scene.motion = e.target.value; save(); pushScene(); });
     $('#ae_focus').prop('checked', S.scene.focus !== false).on('change', e => { S.scene.focus = e.target.checked; save(); pushScene(); });
     $('#ae_cam').prop('checked', S.scene.camera !== false).on('change', e => { S.scene.camera = e.target.checked; save(); pushScene(); });
+    $('#ae_director').prop('checked', S.scene.director !== false).on('change', e => { S.scene.director = e.target.checked; save(); pushScene(); });
     $('#ae_bloom').prop('checked', S.scene.bloom !== false).on('change', e => { S.scene.bloom = e.target.checked; save(); pushScene(); });
     const fin = () => $('#ae_finv').text(S.scene.finish ? S.scene.finish + '%' : 'off');
     $('#ae_fin').val(S.scene.finish ?? 50).on('input', e => { S.scene.finish = +e.target.value; fin(); save(); pushScene(); });
